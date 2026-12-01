@@ -1,7 +1,7 @@
 @PluginSubGroup(
-    title = "Example plugin",
-    description = "A plugin to show how to build a plugin in Kestra.",
-    categories = PluginSubGroup.PluginCategory.DATA
+    title = "RunPod",
+    description = "Tasks for managing RunPod GPU cloud resources through the RunPod API v2.",
+    categories = PluginSubGroup.PluginCategory.INFRASTRUCTURE
 )
 package io.kestra.plugin.runpod;
 
