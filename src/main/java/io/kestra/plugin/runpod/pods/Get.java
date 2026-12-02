@@ -66,7 +66,7 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     @Override
     public Pod run(RunContext runContext) throws Exception {
-        var rPodId = runContext.render(podId).as(String.class).orElseThrow();
+        String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
 
         if (rPodId.isBlank()) {
             throw new IllegalArgumentException("Pod ID must not be blank");

@@ -48,9 +48,14 @@ public abstract class AbstractRunPodTask extends Task {
     @PluginProperty(group = "connection")
     private Property<String> apiBaseUrl = Property.ofValue(BASE_URL);
 
+    protected static <T> T requireRendered(RunContext runContext, Property<T> property, Class<T> type, String propertyName) throws IllegalVariableEvaluationException {
+        return runContext.render(property).as(type).orElseThrow(
+            () -> new IllegalArgumentException(propertyName + " is required")
+        );
+    }
+
     protected final URI controlPlaneUri(RunContext runContext, String path) throws IllegalVariableEvaluationException {
-        String renderedBaseUrl = runContext.render(apiBaseUrl).as(String.class)
-            .orElseThrow(() -> new IllegalArgumentException("RunPod API base URL is required"));
+        String renderedBaseUrl = requireRendered(runContext, apiBaseUrl, String.class, "RunPod API base URL");
         if (renderedBaseUrl.isBlank()) {
             throw new IllegalArgumentException("RunPod API base URL must not be blank");
         }
@@ -73,8 +78,7 @@ public abstract class AbstractRunPodTask extends Task {
     }
 
     protected final <T> HttpResponse<T> execute(RunContext runContext, HttpRequest request, Class<T> responseType) throws Exception {
-        String renderedApiKey = runContext.render(apiKey).as(String.class)
-            .orElseThrow(() -> new IllegalArgumentException("RunPod API key is required"));
+        String renderedApiKey = requireRendered(runContext, apiKey, String.class, "RunPod API key");
         if (renderedApiKey.isBlank()) {
             throw new IllegalArgumentException("RunPod API key must not be blank");
         }
