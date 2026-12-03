@@ -1,14 +1,19 @@
 package io.kestra.plugin.runpod.pods;
 
 import io.kestra.core.http.HttpRequest;
+import io.kestra.core.http.HttpResponse;
+import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
+import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.models.Pagination;
+import io.kestra.plugin.runpod.models.Pod;
 import io.kestra.plugin.runpod.models.PodPage;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -18,8 +23,16 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
+import java.io.BufferedOutputStream;
+import java.io.OutputStream;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
 @SuperBuilder
 @ToString
@@ -28,7 +41,7 @@ import java.nio.charset.StandardCharsets;
 @NoArgsConstructor
 @Schema(
     title = "List RunPod Pods",
-    description = "Returns one page of Pods and the cursor for the next page. Cluster member Pods are excluded unless includeClusterPods is true. The API key must have the pods:read scope."
+    description = "Lists Pods across all cursor pages. Cluster member Pods are excluded unless includeClusterPods is true. The API key must have the pods:read scope."
 )
 @Plugin(
     examples = {
@@ -47,9 +60,10 @@ import java.nio.charset.StandardCharsets;
         )
     }
 )
-public class List extends AbstractRunPodTask implements RunnableTask<PodPage> {
+public class List extends AbstractRunPodTask implements RunnableTask<List.Output> {
+    private static final int MAX_PAGES = 10_000;
 
-    @Schema(title = "Page size", description = "Number of Pods requested in this page, from 1 to 1000. Defaults to 100.")
+    @Schema(title = "Page size", description = "Number of Pods requested per API call, from 1 to 1000. Defaults to 100.")
     @Builder.Default
     @PluginProperty(dynamic = true, group = "processing")
     private Property<Integer> limit = Property.ofValue(100);
@@ -59,52 +73,109 @@ public class List extends AbstractRunPodTask implements RunnableTask<PodPage> {
     @PluginProperty(dynamic = true, group = "processing")
     private Property<Boolean> includeClusterPods = Property.ofValue(false);
 
-    @Schema(title = "Cursor", description = "Cursor returned by a previous List execution. Omit it to fetch the first page.")
-    @PluginProperty(dynamic = true, group = "processing")
-    private Property<String> cursor;
+    @Schema(title = "How to fetch the results", description = "FETCH returns all Pods, FETCH_ONE returns the first Pod, STORE writes Pods to Kestra internal storage, and NONE returns only the count. Defaults to FETCH.")
+    @Builder.Default
+    @PluginProperty(group = "processing")
+    private Property<FetchType> fetchType = Property.ofValue(FetchType.FETCH);
 
     @Override
-    public PodPage run(RunContext runContext) throws Exception {
+    public Output run(RunContext runContext) throws Exception {
         int pageSize = requireRendered(runContext, limit, Integer.class, "Page size");
         if (pageSize < 1 || pageSize > 1000) {
             throw new IllegalArgumentException("Page size must be between 1 and 1000");
         }
         boolean includeClusters = requireRendered(runContext, includeClusterPods, Boolean.class, "Include cluster Pods");
+        FetchType renderedFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
 
-        String renderedCursor = cursor == null ? null : requireRendered(runContext, cursor, String.class, "Cursor");
-        if (renderedCursor != null && renderedCursor.isBlank()) {
-            throw new IllegalArgumentException("Cursor must not be blank");
-        }
-        String path = "/v2/pods?limit=" + pageSize + "&includeClusterPods=" + includeClusters;
-        if (renderedCursor != null) {
-            path += "&cursor=" + URLEncoder.encode(renderedCursor, StandardCharsets.UTF_8);
+        java.util.List<Pod> rows = renderedFetchType == FetchType.FETCH ? new ArrayList<>() : null;
+        Pod row = null;
+        long size = 0;
+        String cursor = null;
+        Set<String> seenCursors = new HashSet<>();
+        Path storedFile = renderedFetchType == FetchType.STORE ? runContext.workingDir().createTempFile(".ion").toFile().toPath() : null;
+
+        try (HttpClient client = openClient(runContext);
+             OutputStream storedRows = storedFile == null ? null :
+                 new BufferedOutputStream(Files.newOutputStream(storedFile), FileSerde.BUFFER_SIZE)) {
+            int pageCount = 0;
+            while (true) {
+                if (++pageCount > MAX_PAGES) {
+                    throw new IllegalStateException("RunPod Pod listing exceeded " + MAX_PAGES + " pages");
+                }
+
+                String path = "/v2/pods?limit=" + pageSize + "&includeClusterPods=" + includeClusters;
+                if (cursor != null) {
+                    path += "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
+                }
+
+                HttpRequest request = HttpRequest.builder()
+                    .method("GET")
+                    .uri(controlPlaneUri(runContext, path))
+                    .addHeader("Accept", "application/json")
+                    .build();
+
+                HttpResponse<PodPage> response = execute(client, request, PodPage.class);
+                if (response.getStatus().getCode() != 200) {
+                    throw new IllegalStateException("Unexpected RunPod Pod list response status: " + response.getStatus().getCode());
+                }
+
+                PodPage page = response.getBody();
+                if (page == null || page.getPods() == null || page.getPagination() == null) {
+                    throw new IllegalStateException("RunPod returned a Pod page missing Pods or pagination");
+                }
+
+                Pagination pagination = page.getPagination();
+                if (pagination.getHasNextPage() == null) {
+                    throw new IllegalStateException("RunPod returned Pod pagination without hasNextPage");
+                }
+
+                if (renderedFetchType == FetchType.FETCH_ONE && !page.getPods().isEmpty()) {
+                    row = page.getPods().getFirst();
+                    size = 1;
+                    break;
+                }
+
+                for (Pod pod : page.getPods()) {
+                    if (renderedFetchType == FetchType.FETCH) {
+                        rows.add(pod);
+                    } else if (renderedFetchType == FetchType.STORE) {
+                        FileSerde.write(storedRows, pod);
+                    }
+                    size++;
+                }
+
+                if (!pagination.getHasNextPage()) {
+                    break;
+                }
+                String nextCursor = pagination.getNextCursor();
+                if (nextCursor == null || nextCursor.isBlank()) {
+                    throw new IllegalStateException("RunPod reported another Pod page without a next cursor");
+                }
+                if (!seenCursors.add(nextCursor)) {
+                    throw new IllegalStateException("RunPod repeated a Pod pagination cursor");
+                }
+                cursor = nextCursor;
+            }
         }
 
-        HttpRequest request = HttpRequest.builder()
-            .method("GET")
-            .uri(controlPlaneUri(runContext, path))
-            .addHeader("Accept", "application/json")
-            .build();
+        URI uri = storedFile == null ? null : runContext.storage().putFile(storedFile.toFile());
+        runContext.logger().info("Listed {} RunPod Pods", size);
+        return Output.builder().rows(rows).row(row).size(size).uri(uri).build();
+    }
 
-        var response = execute(runContext, request, PodPage.class);
-        if (response.getStatus().getCode() != 200) {
-            throw new IllegalStateException("Unexpected RunPod Pod list response status: " + response.getStatus().getCode());
-        }
+    @Builder
+    @Getter
+    public static class Output implements io.kestra.core.models.tasks.Output {
+        @Schema(title = "Fetched Pods", description = "Populated when fetchType is FETCH.")
+        private final java.util.List<Pod> rows;
 
-        PodPage page = response.getBody();
-        if (page == null || page.getPods() == null || page.getPagination() == null) {
-            throw new IllegalStateException("RunPod returned a Pod page missing Pods or pagination");
-        }
+        @Schema(title = "First Pod", description = "Populated when fetchType is FETCH_ONE.")
+        private final Pod row;
 
-        Pagination pagination = page.getPagination();
-        if (pagination.getHasNextPage() == null) {
-            throw new IllegalStateException("RunPod returned Pod pagination without hasNextPage");
-        }
-        if (pagination.getHasNextPage() &&
-            (pagination.getNextCursor() == null || pagination.getNextCursor().isBlank())) {
-            throw new IllegalStateException("RunPod reported another Pod page without a next cursor");
-        }
+        @Schema(title = "Number of Pods", description = "Number of Pods returned for FETCH or FETCH_ONE, stored for STORE, or counted for NONE.")
+        private final Long size;
 
-        return page;
+        @Schema(title = "Stored data URI", description = "Populated when fetchType is STORE; points to an Ion file in Kestra internal storage.")
+        private final URI uri;
     }
 }

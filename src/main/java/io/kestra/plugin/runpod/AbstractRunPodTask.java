@@ -1,9 +1,11 @@
 package io.kestra.plugin.runpod;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.http.HttpRequest;
 import io.kestra.core.http.HttpResponse;
 import io.kestra.core.http.client.HttpClient;
+import io.kestra.core.http.client.HttpClientResponseException;
 import io.kestra.core.http.client.configurations.BearerAuthConfiguration;
 import io.kestra.core.http.client.configurations.HttpConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -55,19 +57,17 @@ public abstract class AbstractRunPodTask extends Task {
     }
 
     protected final URI controlPlaneUri(RunContext runContext, String path) throws IllegalVariableEvaluationException {
-        String renderedBaseUrl = requireRendered(runContext, apiBaseUrl, String.class, "RunPod API base URL");
+        String renderedBaseUrl = runContext.render(apiBaseUrl).as(String.class).orElse(BASE_URL);
         if (renderedBaseUrl.isBlank()) {
             throw new IllegalArgumentException("RunPod API base URL must not be blank");
         }
 
         URI baseUri = URI.create(renderedBaseUrl);
         String host = baseUri.getHost();
-        boolean localHttp = "http".equalsIgnoreCase(baseUri.getScheme()) &&
-            ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host) || "::1".equals(host));
-        if ((!"https".equalsIgnoreCase(baseUri.getScheme()) && !localHttp) || host == null ||
+        if (!"https".equalsIgnoreCase(baseUri.getScheme()) || host == null ||
             baseUri.getUserInfo() != null || baseUri.getRawQuery() != null || baseUri.getRawFragment() != null ||
             (baseUri.getRawPath() != null && !baseUri.getRawPath().isEmpty() && !"/".equals(baseUri.getRawPath()))) {
-            throw new IllegalArgumentException("RunPod API base URL must be an HTTPS origin or a local HTTP origin");
+            throw new IllegalArgumentException("RunPod API base URL must be an HTTPS origin");
         }
         if (!path.startsWith("/") || path.startsWith("//") || path.contains("#")) {
             throw new IllegalArgumentException("RunPod API path must be relative to the configured origin");
@@ -78,6 +78,12 @@ public abstract class AbstractRunPodTask extends Task {
     }
 
     protected final <T> HttpResponse<T> execute(RunContext runContext, HttpRequest request, Class<T> responseType) throws Exception {
+        try (HttpClient client = openClient(runContext)) {
+            return execute(client, request, responseType);
+        }
+    }
+
+    protected final HttpClient openClient(RunContext runContext) throws Exception {
         String renderedApiKey = requireRendered(runContext, apiKey, String.class, "RunPod API key");
         if (renderedApiKey.isBlank()) {
             throw new IllegalArgumentException("RunPod API key must not be blank");
@@ -88,8 +94,41 @@ public abstract class AbstractRunPodTask extends Task {
             .followRedirects(Property.ofValue(false))
             .build();
 
-        try (HttpClient client = new HttpClient(runContext, configuration)) {
+        return newHttpClient(runContext, configuration);
+    }
+
+    protected final <T> HttpResponse<T> execute(HttpClient client, HttpRequest request, Class<T> responseType) throws Exception {
+        try {
             return client.request(request, responseType);
+        } catch (HttpClientResponseException error) {
+            HttpResponse<?> failedResponse = error.getResponse();
+            if (failedResponse == null) {
+                throw error;
+            }
+            String message = switch (failedResponse.getStatus().getCode()) {
+                case 401 -> "RunPod rejected the request (401). Check the API key.";
+                case 403 -> "RunPod rejected the request (403). Check the API key's required scope.";
+                case 429 -> {
+                    String retryAfter = failedResponse.getHeaders() == null ? null :
+                        failedResponse.getHeaders().firstValue("retry-after").orElse(null);
+                    yield "RunPod rate limit exceeded (429)." +
+                        (retryAfter == null ? " Check Retry-After before retrying." : " Retry after " + retryAfter + " second(s).");
+                }
+                default -> null;
+            };
+            if (message == null) {
+                throw error;
+            }
+            throw new HttpClientResponseException(message, failedResponse);
+        } catch (RuntimeException error) {
+            if (error.getCause() instanceof JsonProcessingException) {
+                throw new IllegalStateException("RunPod returned an empty or malformed JSON response");
+            }
+            throw error;
         }
+    }
+
+    protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
+        return new HttpClient(runContext, configuration);
     }
 }

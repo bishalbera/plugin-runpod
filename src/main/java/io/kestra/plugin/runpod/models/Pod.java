@@ -3,17 +3,15 @@ package io.kestra.plugin.runpod.models;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.kestra.core.models.tasks.Output;
 import io.swagger.v3.oas.annotations.media.Schema;
-import lombok.AllArgsConstructor;
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import lombok.Builder;
+import lombok.Value;
+import lombok.extern.jackson.Jacksonized;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 @Schema(title = "RunPod Pod", description = "Selected Pod details returned by RunPod.")
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
+@Value
+@Builder
+@Jacksonized
 public class Pod implements Output {
     @Schema(title = "Pod ID", description = "Unique identifier of the Pod.")
     private String id;

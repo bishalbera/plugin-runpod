@@ -1,7 +1,6 @@
 package io.kestra.plugin.runpod.models;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import io.kestra.core.models.tasks.Output;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -16,7 +15,7 @@ import java.util.List;
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
-public class PodPage implements Output {
+public class PodPage {
     @Schema(title = "Pods", description = "Pods returned in this page.")
     private List<Pod> pods;
 
