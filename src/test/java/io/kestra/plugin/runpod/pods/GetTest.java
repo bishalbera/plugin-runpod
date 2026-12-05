@@ -64,6 +64,19 @@ class GetTest {
     }
 
     @Test
+    void encodesPodIdAsOnePathSegment(WireMockRuntimeInfo wireMockRuntimeInfo) throws Exception {
+        stubFor(get(urlEqualTo("/v2/pods/pod%2Fa%20b"))
+            .willReturn(aResponse().withStatus(200)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"id\":\"pod/a b\"}")));
+
+        Pod output = task(wireMockRuntimeInfo, Property.ofValue("pod/a b")).run(runContextFactory.of());
+
+        assertEquals("pod/a b", output.getId());
+        verify(1, getRequestedFor(urlEqualTo("/v2/pods/pod%2Fa%20b")));
+    }
+
+    @Test
     void rejectsForbiddenResponse(WireMockRuntimeInfo wireMockRuntimeInfo) {
         stubFor(get(urlEqualTo("/v2/pods/pod-123"))
             .willReturn(aResponse()

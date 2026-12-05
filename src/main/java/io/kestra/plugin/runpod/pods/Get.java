@@ -19,9 +19,6 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-
 @SuperBuilder
 @ToString
 @EqualsAndHashCode
@@ -68,19 +65,11 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     @Override
     public Pod run(RunContext runContext) throws Exception {
-        String renderedPodId = requireRendered(runContext, podId, String.class, "Pod ID");
-
-        if (renderedPodId.isBlank()) {
-            throw new IllegalArgumentException("Pod ID must not be blank");
-        }
-        if (renderedPodId.equals(".") || renderedPodId.equals("..")) {
-            throw new IllegalArgumentException("Pod ID must be a single path segment");
-        }
-
-        String encodedPodId = URLEncoder.encode(renderedPodId, StandardCharsets.UTF_8).replace("+", "%20");
+        String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
+        String rEncodedPodId = PodId.encodePathSegment(rPodId);
         HttpRequest request = HttpRequest.builder()
             .method("GET")
-            .uri(controlPlaneUri(runContext, "/v2/pods/" + encodedPodId))
+            .uri(controlPlaneUri(runContext, "/v2/pods/" + rEncodedPodId))
             .addHeader("Accept", "application/json")
             .build();
 

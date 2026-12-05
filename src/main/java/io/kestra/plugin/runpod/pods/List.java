@@ -46,7 +46,7 @@ import java.util.Set;
 @Plugin(
     examples = {
         @Example(
-            title = "List RunPod Pods",
+            title = "List and store RunPod Pods",
             full = true,
             code = """
                 id: runpod_list_pods
@@ -56,6 +56,11 @@ import java.util.Set;
                   - id: list_pods
                     type: io.kestra.plugin.runpod.pods.List
                     apiKey: "{{ secret('RUNPOD_API_KEY') }}"
+                    fetchType: STORE
+                    limit: 100
+                  - id: log_results
+                    type: io.kestra.plugin.core.log.Log
+                    message: "Stored {{ outputs.list_pods.size }} Pods at {{ outputs.list_pods.uri }}"
                 """
         )
     }
@@ -85,14 +90,14 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
             throw new IllegalArgumentException("Page size must be between 1 and 1000");
         }
         boolean includeClusters = requireRendered(runContext, includeClusterPods, Boolean.class, "Include cluster Pods");
-        FetchType renderedFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
+        FetchType rFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
 
-        java.util.List<Pod> rows = renderedFetchType == FetchType.FETCH ? new ArrayList<>() : null;
+        java.util.List<Pod> rows = rFetchType == FetchType.FETCH ? new ArrayList<>() : null;
         Pod row = null;
         long size = 0;
         String cursor = null;
         Set<String> seenCursors = new HashSet<>();
-        Path storedFile = renderedFetchType == FetchType.STORE ? runContext.workingDir().createTempFile(".ion").toFile().toPath() : null;
+        Path storedFile = rFetchType == FetchType.STORE ? runContext.workingDir().createTempFile(".ion").toFile().toPath() : null;
 
         try (HttpClient client = openClient(runContext);
              OutputStream storedRows = storedFile == null ? null :
@@ -129,16 +134,16 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
                     throw new IllegalStateException("RunPod returned Pod pagination without hasNextPage");
                 }
 
-                if (renderedFetchType == FetchType.FETCH_ONE && !page.getPods().isEmpty()) {
+                if (rFetchType == FetchType.FETCH_ONE && !page.getPods().isEmpty()) {
                     row = page.getPods().getFirst();
                     size = 1;
                     break;
                 }
 
                 for (Pod pod : page.getPods()) {
-                    if (renderedFetchType == FetchType.FETCH) {
+                    if (rFetchType == FetchType.FETCH) {
                         rows.add(pod);
-                    } else if (renderedFetchType == FetchType.STORE) {
+                    } else if (rFetchType == FetchType.STORE) {
                         FileSerde.write(storedRows, pod);
                     }
                     size++;
