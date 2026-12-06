@@ -1,0 +1,8 @@
+group: io.kestra.plugin.runpod.pods
+name: "pods"
+title: "RunPod Pods"
+description: "Tasks for managing RunPod GPU Pods."
+body: "Retrieve and manage GPU Pods through the RunPod API v2."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
