@@ -1,0 +1,8 @@
+group: io.kestra.plugin.runpod.volumes
+name: "volumes"
+title: "RunPod Network Volumes"
+description: "Tasks for working with RunPod network volumes."
+body: "List persistent RunPod network volumes through the RunPod API v2."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
