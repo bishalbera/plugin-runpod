@@ -8,6 +8,7 @@ import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
 import io.kestra.core.http.client.configurations.BearerAuthConfiguration;
 import io.kestra.core.http.client.configurations.HttpConfiguration;
+import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
@@ -22,6 +23,7 @@ import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
 import java.net.URI;
+import java.time.Duration;
 
 @SuperBuilder
 @ToString
@@ -84,17 +86,31 @@ public abstract class AbstractRunPodTask extends Task {
     }
 
     protected final HttpClient openClient(RunContext runContext) throws Exception {
+        return openClient(runContext, null);
+    }
+
+    protected final HttpClient openClient(RunContext runContext, Duration requestIdleTimeout) throws Exception {
+        return openClient(runContext, requestIdleTimeout, false);
+    }
+
+    protected final HttpClient openClient(RunContext runContext, Duration requestIdleTimeout, boolean allowFailed) throws Exception {
         String renderedApiKey = requireRendered(runContext, apiKey, String.class, "RunPod API key");
         if (renderedApiKey.isBlank()) {
             throw new IllegalArgumentException("RunPod API key must not be blank");
         }
 
-        HttpConfiguration configuration = HttpConfiguration.builder()
+        HttpConfiguration.HttpConfigurationBuilder configuration = HttpConfiguration.builder()
             .auth(BearerAuthConfiguration.builder().token(Property.ofValue(renderedApiKey)).build())
             .followRedirects(Property.ofValue(false))
-            .build();
+            .allowFailed(Property.ofValue(allowFailed));
+        if (requestIdleTimeout != null) {
+            configuration.timeout(TimeoutConfiguration.builder()
+                .connectTimeout(Property.ofValue(requestIdleTimeout))
+                .readIdleTimeout(Property.ofValue(requestIdleTimeout))
+                .build());
+        }
 
-        return newHttpClient(runContext, configuration);
+        return newHttpClient(runContext, configuration.build());
     }
 
     protected final <T> HttpResponse<T> execute(HttpClient client, HttpRequest request, Class<T> responseType) throws Exception {
