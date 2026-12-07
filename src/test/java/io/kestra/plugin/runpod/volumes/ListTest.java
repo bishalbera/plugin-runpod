@@ -92,23 +92,29 @@ class ListTest {
     void storeWritesVolumeRowsToKestraStorage(WireMockRuntimeInfo info) throws Exception {
         stubJson("/v2/network-volumes?limit=100", """
             {"networkVolumes":[{"id":"volume-1","size":100},{"id":"volume-2","size":50}],
+             "pagination":{"nextCursor":"next","hasNextPage":true}}
+            """);
+        stubJson("/v2/network-volumes?limit=100&cursor=next", """
+            {"networkVolumes":[{"id":"volume-3","size":25}],
              "pagination":{"nextCursor":null,"hasNextPage":false}}
             """);
 
         RunContext runContext = runContextFactory.of();
         List.Output output = task(info, FetchType.STORE).run(runContext);
 
-        assertEquals(2L, output.getSize());
+        assertEquals(3L, output.getSize());
         assertNull(output.getRows());
         assertNull(output.getRow());
         assertNotNull(output.getUri());
         try (InputStream input = runContext.storage().getFile(output.getUri())) {
             java.util.List<Object> stored = FileSerde.readAll(input).collectList().block();
             assertNotNull(stored);
-            assertEquals(2, stored.size());
+            assertEquals(3, stored.size());
             assertEquals("volume-1", ((Map<?, ?>) stored.get(0)).get("id"));
             assertEquals(50, ((Map<?, ?>) stored.get(1)).get("size"));
+            assertEquals("volume-3", ((Map<?, ?>) stored.get(2)).get("id"));
         }
+        verify(2, getRequestedFor(urlPathEqualTo("/v2/network-volumes")));
     }
 
     @Test
