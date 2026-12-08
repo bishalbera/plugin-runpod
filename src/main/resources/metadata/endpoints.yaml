@@ -1,0 +1,8 @@
+group: io.kestra.plugin.runpod.endpoints
+name: "endpoints"
+title: "RunPod Serverless Endpoints"
+description: "Tasks for retrieving and managing RunPod serverless endpoints."
+body: "Retrieve serverless endpoint details through the RunPod API v2."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
