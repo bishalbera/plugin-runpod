@@ -14,6 +14,7 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
+import io.kestra.plugin.runpod.ResourceId;
 import io.kestra.plugin.runpod.models.Pod;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -24,9 +25,7 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -149,17 +148,11 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
             "image", rImage,
             "gpu", Map.of("id", rGpuType, "count", rGpuCount)
         );
-        // A non-repeatable entity prevents the underlying HTTP client from replaying this billable POST on 503.
-        HttpRequest.RequestBody body = HttpRequest.InputStreamRequestBody.builder()
-            .content(new ByteArrayInputStream(JacksonMapper.ofJson().writeValueAsBytes(payload)))
-            .contentType("application/json")
-            .charset(StandardCharsets.UTF_8)
-            .build();
         HttpRequest request = HttpRequest.builder()
             .method("POST")
             .uri(controlPlaneUri(runContext, "/v2/pods"))
             .addHeader("Accept", "application/json")
-            .body(body)
+            .body(nonRepeatableJsonBody(payload))
             .build();
 
         try (HttpClient client = openClient(runContext, Duration.ofSeconds(30), true)) {
@@ -258,7 +251,7 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     private Pod awaitRunning(RunContext runContext, HttpClient client, Pod created, long timeoutNanos, long pollIntervalNanos) throws Exception {
         String podId = created.getId();
-        String encodedPodId = PodId.encodePathSegment(podId);
+        String encodedPodId = ResourceId.encodePathSegment(podId, "Pod");
         long startedAt = nanoTime();
         Pod current = created;
         while (true) {
@@ -355,7 +348,7 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
     private void terminateCreatedPod(RunContext runContext, HttpClient client, String podId) throws Exception {
         HttpRequest request = HttpRequest.builder()
             .method("DELETE")
-            .uri(controlPlaneUri(runContext, "/v2/pods/" + PodId.encodePathSegment(podId)))
+            .uri(controlPlaneUri(runContext, "/v2/pods/" + ResourceId.encodePathSegment(podId, "Pod")))
             .addHeader("Accept", "application/json")
             .build();
         HttpResponse<String> response = execute(client, request, String.class);

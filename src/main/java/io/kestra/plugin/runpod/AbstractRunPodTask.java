@@ -13,6 +13,7 @@ import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.JacksonMapper;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -22,7 +23,9 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 @SuperBuilder
@@ -56,6 +59,15 @@ public abstract class AbstractRunPodTask extends Task {
         return runContext.render(property).as(type).orElseThrow(
             () -> new IllegalArgumentException(propertyName + " is required")
         );
+    }
+
+    protected static HttpRequest.RequestBody nonRepeatableJsonBody(Object payload) throws JsonProcessingException {
+        // A one-shot entity prevents the core HTTP client from replaying a resource-creating POST on 503.
+        return HttpRequest.InputStreamRequestBody.builder()
+            .content(new ByteArrayInputStream(JacksonMapper.ofJson().writeValueAsBytes(payload)))
+            .contentType("application/json")
+            .charset(StandardCharsets.UTF_8)
+            .build();
     }
 
     protected final URI controlPlaneUri(RunContext runContext, String path) throws IllegalVariableEvaluationException {

@@ -11,6 +11,7 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.VoidOutput;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
+import io.kestra.plugin.runpod.ResourceId;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -60,7 +61,7 @@ public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutpu
     @Override
     public VoidOutput run(RunContext runContext) throws Exception {
         String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
-        String rEncodedPodId = PodId.encodePathSegment(rPodId);
+        String rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
         HttpRequest request = HttpRequest.builder()
             .method("DELETE")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + rEncodedPodId))
