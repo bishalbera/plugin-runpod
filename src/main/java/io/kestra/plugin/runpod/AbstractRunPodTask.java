@@ -71,7 +71,11 @@ public abstract class AbstractRunPodTask extends Task {
     }
 
     protected final URI controlPlaneUri(RunContext runContext, String path) throws IllegalVariableEvaluationException {
-        String renderedBaseUrl = runContext.render(apiBaseUrl).as(String.class).orElse(BASE_URL);
+        return apiUri(runContext, apiBaseUrl, BASE_URL, path);
+    }
+
+    protected final URI apiUri(RunContext runContext, Property<String> baseUrl, String defaultBaseUrl, String path) throws IllegalVariableEvaluationException {
+        String renderedBaseUrl = runContext.render(baseUrl).as(String.class).orElse(defaultBaseUrl);
         if (renderedBaseUrl.isBlank()) {
             throw new IllegalArgumentException("RunPod API base URL must not be blank");
         }
