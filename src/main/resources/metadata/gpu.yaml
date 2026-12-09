@@ -1,0 +1,8 @@
+group: io.kestra.plugin.runpod.gpu
+name: "gpu"
+title: "RunPod GPUs"
+description: "Tasks for listing RunPod GPU types, prices, and availability."
+body: "Inspect GPU catalog capacity for a chosen product, count, and cloud through the RunPod API v2."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
