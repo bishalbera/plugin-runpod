@@ -58,6 +58,8 @@ Resource management and catalog requests use `https://api.runpod.io`. `endpoints
 
 `pods.Create` returns the initial Pod unless `waitForStatus: RUNNING` is set. With that option, it polls within `waitTimeout` and attempts to terminate the Pod if the wait fails. A `RUNNING` Pod is ready for a subsequent workload step; training has not necessarily started. A flow should also delete a successfully created Pod when its work is finished:
 
+Optional `networkVolumeId` mounts an existing volume at `networkVolumeMountPath` (default `/workspace`); the volume must be in the Pod's data center. `env` passes container environment variables and `ports` exposes ports using values such as `8888/http`. The Pod output includes `ssh` and `runtime.ports` connection details when RunPod supplies them. Avoid putting secrets directly into `env` literals or logging the connection output.
+
 ```yaml
 id: runpod_pod_lifecycle
 namespace: company.team
@@ -121,6 +123,8 @@ For large accounts, `STORE` keeps the complete list out of the task output. `FET
 ### Serverless jobs
 
 `endpoints.Run` submits JSON input to an **existing queue based endpoint**. By default, it returns the submitted job ID without waiting. Set `waitForCompletion: true` to poll for the result within `waitTimeout`:
+
+Results larger than 1 MiB of JSON are written to Kestra internal storage. In that case, `outputUri` points to the JSON file and `output` is empty; smaller results remain inline. The `workloadBaseUrl` connection property defaults to `https://api.runpod.ai` and accepts an HTTPS origin for local mock testing.
 
 ```yaml
 id: runpod_serverless_job

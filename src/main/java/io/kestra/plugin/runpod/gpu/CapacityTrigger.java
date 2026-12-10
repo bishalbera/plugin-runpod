@@ -1,12 +1,10 @@
 package io.kestra.plugin.runpod.gpu;
 
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.exceptions.InvalidTriggerConfigurationException;
 import io.kestra.core.http.HttpRequest;
 import io.kestra.core.http.HttpResponse;
 import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -15,7 +13,6 @@ import io.kestra.core.models.executions.Execution;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.triggers.AbstractTrigger;
 import io.kestra.core.models.triggers.PollingTriggerInterface;
-import io.kestra.core.models.triggers.StatefulTriggerService;
 import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.models.triggers.TriggerOutput;
 import io.kestra.core.models.triggers.TriggerService;
@@ -27,6 +24,8 @@ import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.plugin.runpod.ResourceId;
 import io.kestra.plugin.runpod.RunPodHttp;
 import io.kestra.plugin.runpod.models.GpuType;
+import io.kestra.plugin.runpod.models.GpuCloud;
+import io.kestra.plugin.runpod.models.GpuProduct;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -48,7 +47,9 @@ import java.util.Set;
 @NoArgsConstructor
 @Schema(
     title = "Trigger when RunPod GPU capacity becomes available",
-    description = "Polls one GPU type for current capacity. Fires on the first available check, then only after a confirmed NONE-to-available transition. API failures do not change the saved state. Availability is a snapshot, not a reservation."
+    description = """
+        Polls one GPU type for current capacity. Fires on the first available check, then only after a confirmed NONE-to-available transition. API failures do not change the saved state. Availability is a snapshot, not a reservation.
+        """
 )
 @Plugin(
     examples = {
@@ -78,19 +79,21 @@ import java.util.Set;
     }
 )
 public class CapacityTrigger extends AbstractTrigger implements PollingTriggerInterface, TriggerOutput<CapacityTrigger.Output> {
-    private static final Set<String> PRODUCTS = Set.of("POD", "CLUSTER", "SERVERLESS");
-    private static final Set<String> CLOUDS = Set.of("SECURE", "COMMUNITY");
     private static final Set<String> AVAILABLE_LEVELS = Set.of("LOW", "MEDIUM", "HIGH");
     private static final Duration MIN_INTERVAL = Duration.ofSeconds(30);
     private static final String STATE_PREFIX = "runpod_gpu_capacity_";
 
-    @Schema(title = "RunPod API key", description = "RunPod API key with the catalog:read scope. Provide it through a Kestra secret.")
+    @Schema(title = "RunPod API key", description = """
+        RunPod API key with the catalog:read scope. Provide it through a Kestra secret.
+        """)
     @NotNull
     @PluginProperty(secret = true, group = "connection")
     @ToString.Exclude
     private Property<String> apiKey;
 
-    @Schema(title = "RunPod API base URL", description = "HTTPS origin for RunPod resource management requests. Defaults to https://api.runpod.io.")
+    @Schema(title = "RunPod API base URL", description = """
+        HTTPS origin for RunPod resource management requests. Defaults to https://api.runpod.io.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "connection")
@@ -101,26 +104,34 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     @PluginProperty(group = "main")
     private Property<String> gpuType;
 
-    @Schema(title = "Product", description = "Capacity context: POD, CLUSTER, or SERVERLESS. Defaults to POD.")
+    @Schema(title = "Product", description = """
+        Capacity context: POD, CLUSTER, or SERVERLESS. Defaults to POD.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    private Property<String> product = Property.ofValue("POD");
+    private Property<GpuProduct> product = Property.ofValue(GpuProduct.POD);
 
-    @Schema(title = "GPU count", description = "Number of GPUs needed by the deployment. Defaults to 1.")
+    @Schema(title = "GPU count", description = """
+        Number of GPUs needed by the deployment. Defaults to 1.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
     private Property<Integer> count = Property.ofValue(1);
 
-    @Schema(title = "Cloud", description = "Cloud context: SECURE or COMMUNITY. Defaults to SECURE.")
+    @Schema(title = "Cloud", description = """
+        Cloud context: SECURE or COMMUNITY. Defaults to SECURE.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    private Property<String> cloud = Property.ofValue("SECURE");
+    private Property<GpuCloud> cloud = Property.ofValue(GpuCloud.SECURE);
 
     // Kestra's PollingTriggerInterface requires Duration getInterval() in both supported versions.
-    @Schema(title = "Poll interval", description = "Time between capacity checks. Must be at least PT30S; defaults to PT5M.")
+    @Schema(title = "Poll interval", description = """
+        Time between capacity checks. Must be at least PT30S; defaults to PT5M.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -132,21 +143,15 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         RunContext runContext = conditionContext.getRunContext();
         String rGpuType = RunPodHttp.requireRendered(runContext, gpuType, String.class, "GPU type");
         String rEncodedGpuType = ResourceId.encodePathSegment(rGpuType, "GPU type");
-        String rProduct = RunPodHttp.requireRendered(runContext, product, String.class, "Product");
+        GpuProduct rProduct = RunPodHttp.requireRendered(runContext, product, GpuProduct.class, "Product");
         int rCount = RunPodHttp.requireRendered(runContext, count, Integer.class, "GPU count");
-        String rCloud = RunPodHttp.requireRendered(runContext, cloud, String.class, "Cloud");
-        if (!PRODUCTS.contains(rProduct)) {
-            throw new IllegalArgumentException("Product must be POD, CLUSTER, or SERVERLESS");
-        }
+        GpuCloud rCloud = RunPodHttp.requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
         if (rCount < 1) {
             throw new IllegalArgumentException("GPU count must be at least 1");
         }
-        if (!CLOUDS.contains(rCloud)) {
-            throw new IllegalArgumentException("Cloud must be SECURE or COMMUNITY");
-        }
 
-        String stateKey = STATE_PREFIX + StatefulTriggerService.defaultKey(
-            context.getNamespace(), context.getFlowId(), context.getTriggerId());
+        String stateKey = STATE_PREFIX + context.getFlowId().length() + "_" + context.getFlowId() +
+            "_" + context.getTriggerId().length() + "_" + context.getTriggerId();
         CapacityState previous = readState(runContext, context, stateKey);
         String path = "/v2/catalog/gpus/" + rEncodedGpuType + "?include=AVAILABILITY&product=" + rProduct +
             "&count=" + rCount + "&cloud=" + rCloud;
@@ -157,7 +162,7 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
             .build();
 
         GpuType gpu;
-        try (HttpClient client = newHttpClient(runContext,
+        try (HttpClient client = new HttpClient(runContext,
             RunPodHttp.configuration(runContext, apiKey, Duration.ofSeconds(30), false))) {
             HttpResponse<GpuType> response;
             try {
@@ -182,7 +187,7 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         }
 
         boolean available = !"NONE".equals(availability);
-        CapacityState current = new CapacityState(rGpuType, rProduct, rCount, rCloud, available);
+        CapacityState current = new CapacityState(rGpuType, rProduct.name(), rCount, rCloud.name(), available);
         if (current.equals(previous)) {
             return Optional.empty();
         }
@@ -192,7 +197,7 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         }
 
         Output output = Output.builder().gpuType(rGpuType).availability(availability)
-            .product(rProduct).count(rCount).cloud(rCloud).build();
+            .product(rProduct.name()).count(rCount).cloud(rCloud.name()).build();
         Execution execution = TriggerService.generateExecution(this, conditionContext, context, output);
         writeState(runContext, context, stateKey, current);
         runContext.logger().info("RunPod GPU type {} became available ({})", rGpuType, availability);
@@ -237,11 +242,6 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         byte[] bytes = JacksonMapper.ofJson().writeValueAsBytes(state);
         runContext.namespaceKv(context.getNamespace()).put(key,
             new KVValueAndMetadata(new KVMetadata("RunPod GPU capacity trigger state", (Duration) null), bytes));
-    }
-
-    protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration)
-        throws IllegalVariableEvaluationException {
-        return new HttpClient(runContext, configuration);
     }
 
     private record CapacityState(String gpuType, String product, int count, String cloud, boolean available) {

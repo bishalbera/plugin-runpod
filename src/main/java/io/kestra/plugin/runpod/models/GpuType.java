@@ -37,7 +37,9 @@ public class GpuType {
     @Schema(title = "Community cloud offering", description = "Whether this GPU type is offered on community cloud; this is not current stock.")
     private Boolean community;
 
-    @Schema(title = "List prices", description = "USD prices per GPU by secure, community, and optionally serverless context. These are not account-specific billed rates.")
+    @Schema(title = "List prices", description = """
+        USD prices per GPU by secure, community, and optionally serverless context. These are not account-specific billed rates.
+        """)
     private Map<String, BigDecimal> price;
 
     @Schema(title = "Maximum GPU counts", description = "Largest supported pod GPU count by cloud; this is a machine limit, not current stock.")

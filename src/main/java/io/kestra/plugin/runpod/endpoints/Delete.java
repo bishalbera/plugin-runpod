@@ -27,7 +27,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Delete a RunPod serverless endpoint",
-    description = "Permanently deletes an endpoint and its bound template. RunPod terminates its workers and cancels queued and active jobs. The API key must have the serverless:write scope."
+    description = """
+        Permanently deletes an endpoint and its bound template. RunPod terminates its workers and cancels queued and active jobs. The API key must have the serverless:write scope.
+        """
 )
 @Plugin(
     examples = {

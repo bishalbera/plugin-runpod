@@ -31,12 +31,12 @@ public final class RunPodHttp {
 
     public static URI uri(RunContext runContext, Property<String> baseUrl, String defaultBaseUrl, String path)
         throws IllegalVariableEvaluationException {
-        String renderedBaseUrl = runContext.render(baseUrl).as(String.class).orElse(defaultBaseUrl);
-        if (renderedBaseUrl.isBlank()) {
+        var rBaseUrl = runContext.render(baseUrl).as(String.class).orElse(defaultBaseUrl);
+        if (rBaseUrl.isBlank()) {
             throw new IllegalArgumentException("RunPod API base URL must not be blank");
         }
 
-        URI baseUri = URI.create(renderedBaseUrl);
+        var baseUri = URI.create(rBaseUrl);
         String host = baseUri.getHost();
         if (!"https".equalsIgnoreCase(baseUri.getScheme()) || host == null ||
             baseUri.getUserInfo() != null || baseUri.getRawQuery() != null || baseUri.getRawFragment() != null ||
@@ -47,20 +47,20 @@ public final class RunPodHttp {
             throw new IllegalArgumentException("RunPod API path must be relative to the configured origin");
         }
 
-        String origin = renderedBaseUrl.endsWith("/") ? renderedBaseUrl.substring(0, renderedBaseUrl.length() - 1) : renderedBaseUrl;
+        var origin = rBaseUrl.endsWith("/") ? rBaseUrl.substring(0, rBaseUrl.length() - 1) : rBaseUrl;
         return URI.create(origin + path);
     }
 
     public static HttpConfiguration configuration(RunContext runContext, Property<String> apiKey,
                                                    Duration requestIdleTimeout, boolean allowFailed)
         throws IllegalVariableEvaluationException {
-        String renderedApiKey = requireRendered(runContext, apiKey, String.class, "RunPod API key");
-        if (renderedApiKey.isBlank()) {
+        var rApiKey = requireRendered(runContext, apiKey, String.class, "RunPod API key");
+        if (rApiKey.isBlank()) {
             throw new IllegalArgumentException("RunPod API key must not be blank");
         }
 
         HttpConfiguration.HttpConfigurationBuilder configuration = HttpConfiguration.builder()
-            .auth(BearerAuthConfiguration.builder().token(Property.ofValue(renderedApiKey)).build())
+            .auth(BearerAuthConfiguration.builder().token(Property.ofValue(rApiKey)).build())
             .followRedirects(Property.ofValue(false))
             .allowFailed(Property.ofValue(allowFailed));
         if (requestIdleTimeout != null) {

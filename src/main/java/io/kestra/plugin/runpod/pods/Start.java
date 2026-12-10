@@ -16,7 +16,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Start a RunPod Pod",
-    description = "Requests a start transition for an EXITED or ERROR Pod and returns its updated lifecycle state. This task does not wait for the Pod to become ready or start a workload inside it. The API key must have the pods:write scope."
+    description = """
+        Requests a start transition for an EXITED or ERROR Pod and returns its updated lifecycle state. This task does not wait for the Pod to become ready or start a workload inside it. The API key must have the pods:write scope.
+        """
 )
 @Plugin(
     examples = {

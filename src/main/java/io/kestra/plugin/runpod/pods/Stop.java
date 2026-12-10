@@ -16,7 +16,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Stop a RunPod Pod",
-    description = "Stops a running or provisioning Pod, releasing compute while retaining its volume disk. The Pod and attached network volumes are not deleted. The returned Pod reports RunPod's updated lifecycle state. The API key must have the pods:write scope."
+    description = """
+        Stops a running or provisioning Pod, releasing compute while retaining its volume disk. The Pod and attached network volumes are not deleted. The returned Pod reports RunPod's updated lifecycle state. The API key must have the pods:write scope.
+        """
 )
 @Plugin(
     examples = {

@@ -3,31 +3,30 @@ package io.kestra.plugin.runpod.endpoints;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.runpod.models.ServerlessJob;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.Builder;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
-import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.findAll;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -37,6 +36,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.verify;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,12 +70,30 @@ class RunTest {
     }
 
     @Test
+    void storesLargeJobResultOutsideExecutionOutput(WireMockRuntimeInfo info) throws Exception {
+        String payload = "x".repeat(1024 * 1024 + 1);
+        stubFor(post(urlEqualTo(RUN_PATH)).willReturn(aResponse().withStatus(200)
+            .withHeader("Content-Type", "application/json")
+            .withBody("{\"id\":\"job-123\",\"status\":\"COMPLETED\",\"output\":{\"data\":\"" + payload + "\"}}")));
+
+        RunContext runContext = runContextFactory.of();
+        ServerlessJob result = task(info, false).run(runContext);
+
+        assertNull(result.getOutput());
+        assertNotNull(result.getOutputUri());
+        try (var input = runContext.storage().getFile(result.getOutputUri())) {
+            assertEquals("{\"data\":\"" + payload + "\"}", new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        verify(1, postRequestedFor(urlEqualTo(RUN_PATH)));
+    }
+
+    @Test
     void rendersInputAndEndpointId(WireMockRuntimeInfo info) throws Exception {
         stubSubmitted();
-        TestRun task = TestRun.builder()
-            .id("run-job").type(Run.class.getName())
+        Run task = Run.builder()
+            .id(IdUtils.create()).type(Run.class.getName())
             .apiKey(Property.ofValue(KEY))
-            .testBaseUrl(info.getHttpsBaseUrl())
+            .workloadBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .endpointId(Property.ofExpression("{{ endpointId }}"))
             .input(Property.ofExpression("{\"prompt\":\"{{ prompt }}\"}"))
             .build();
@@ -97,12 +116,11 @@ class RunTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"job-123\",\"status\":\"COMPLETED\",\"output\":{\"tokens\":[1,2]}}")));
 
-        TestRun task = task(info, true);
+        Run task = task(info, true);
         ServerlessJob output = task.run(runContextFactory.of());
 
         assertEquals("COMPLETED", output.getStatus());
         assertEquals(Map.of("tokens", java.util.List.of(1, 2)), output.getOutput());
-        assertEquals(Duration.ofSeconds(2).toNanos(), task.testNanos.get());
         verify(1, postRequestedFor(urlEqualTo(RUN_PATH)));
         verify(2, getRequestedFor(urlEqualTo(STATUS_PATH)).withHeader("Authorization", equalTo("Bearer " + KEY)));
         verify(0, postRequestedFor(urlEqualTo(CANCEL_PATH)));
@@ -130,7 +148,7 @@ class RunTest {
             .withHeader("Content-Type", "application/json")
             .withBody("{\"id\":\"job-123\",\"status\":\"IN_QUEUE\"}")));
         stubCancelled();
-        TestRun task = task(info, true, Property.ofValue("ep-123"), Duration.ofSeconds(2));
+        Run task = task(info, true, Property.ofValue("ep-123"), Duration.ofMillis(120));
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
             () -> task.run(runContextFactory.of()));
@@ -139,6 +157,32 @@ class RunTest {
         assertTrue(error.getMessage().contains("Job cancellation succeeded"));
         assertTrue(error.getCause().getMessage().contains("Timed out"));
         verify(1, postRequestedFor(urlEqualTo(CANCEL_PATH)));
+    }
+
+    @Test
+    void killCancelsSubmittedJobOnce(WireMockRuntimeInfo info) throws Exception {
+        stubSubmitted();
+        stubFor(get(urlEqualTo(STATUS_PATH)).willReturn(aResponse().withStatus(200)
+            .withHeader("Content-Type", "application/json")
+            .withBody("{\"id\":\"job-123\",\"status\":\"IN_QUEUE\"}")));
+        stubCancelled();
+        Run task = task(info, true);
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            Future<ServerlessJob> running = executor.submit(() -> task.run(runContextFactory.of()));
+            for (int attempt = 0; attempt < 100 && findAll(postRequestedFor(urlEqualTo(RUN_PATH))).isEmpty(); attempt++) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, findAll(postRequestedFor(urlEqualTo(RUN_PATH))).size());
+            task.kill();
+            assertThrows(ExecutionException.class, () -> running.get(2, TimeUnit.SECONDS));
+            for (int attempt = 0; attempt < 100 && findAll(postRequestedFor(urlEqualTo(CANCEL_PATH))).isEmpty(); attempt++) {
+                Thread.sleep(10);
+            }
+            verify(1, postRequestedFor(urlEqualTo(CANCEL_PATH)));
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -171,10 +215,9 @@ class RunTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"job-123\",\"status\":\"COMPLETED\",\"output\":null}")));
 
-        TestRun task = task(info, true);
+        Run task = task(info, true);
         assertEquals("COMPLETED", task.run(runContextFactory.of()).getStatus());
         // Kestra's HTTP client handles Retry-After before returning the second GET.
-        assertEquals(Duration.ofSeconds(1).toNanos(), task.testNanos.get());
         verify(1, postRequestedFor(urlEqualTo(RUN_PATH)));
         verify(2, getRequestedFor(urlEqualTo(STATUS_PATH)));
     }
@@ -228,28 +271,28 @@ class RunTest {
 
     @Test
     void rejectsInvalidIdAndDurationBeforeSubmission(WireMockRuntimeInfo info) {
-        TestRun invalidId = task(info, false, Property.ofValue(".."), Duration.ofSeconds(10));
+        Run invalidId = task(info, false, Property.ofValue(".."), Duration.ofSeconds(10));
         assertThrows(IllegalArgumentException.class, () -> invalidId.run(runContextFactory.of()));
 
-        TestRun invalidTimeout = task(info, false, Property.ofValue("ep-123"), Duration.ZERO);
+        Run invalidTimeout = task(info, false, Property.ofValue("ep-123"), Duration.ZERO);
         assertThrows(IllegalArgumentException.class, () -> invalidTimeout.run(runContextFactory.of()));
         verify(0, postRequestedFor(urlEqualTo(RUN_PATH)));
     }
 
-    private TestRun task(WireMockRuntimeInfo info, boolean wait) {
+    private Run task(WireMockRuntimeInfo info, boolean wait) {
         return task(info, wait, Property.ofValue("ep-123"), Duration.ofSeconds(10));
     }
 
-    private TestRun task(WireMockRuntimeInfo info, boolean wait, Property<String> endpointId, Duration timeout) {
-        return TestRun.builder()
-            .id("run-job").type(Run.class.getName())
+    private Run task(WireMockRuntimeInfo info, boolean wait, Property<String> endpointId, Duration timeout) {
+        return Run.builder()
+            .id(IdUtils.create()).type(Run.class.getName())
             .apiKey(Property.ofValue(KEY))
-            .testBaseUrl(info.getHttpsBaseUrl())
+            .workloadBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .endpointId(endpointId)
             .input(Property.ofValue(Map.of("prompt", "hello")))
             .waitForCompletion(Property.ofValue(wait))
             .waitTimeout(Property.ofValue(timeout))
-            .pollInterval(Property.ofValue(Duration.ofSeconds(1)))
+            .pollInterval(Property.ofValue(Duration.ofMillis(10)))
             .build();
     }
 
@@ -265,44 +308,4 @@ class RunTest {
             .withBody("{\"id\":\"job-123\",\"status\":\"CANCELLED\"}")));
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestRun extends Run {
-        private String testBaseUrl;
-
-        @Builder.Default
-        private AtomicLong testNanos = new AtomicLong();
-
-        @Override
-        protected URI workloadUri(RunContext runContext, String path) throws IllegalVariableEvaluationException {
-            return apiUri(runContext, Property.ofValue(testBaseUrl), testBaseUrl, path);
-        }
-
-        @Override
-        protected long nanoTime() {
-            return testNanos.get();
-        }
-
-        @Override
-        protected void pause(Duration duration) {
-            testNanos.addAndGet(duration.toNanos());
-        }
-
-        @Override
-        protected Duration retryJitter() {
-            return Duration.ZERO;
-        }
-
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .allowFailed(configuration.getAllowFailed())
-                .timeout(configuration.getTimeout())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

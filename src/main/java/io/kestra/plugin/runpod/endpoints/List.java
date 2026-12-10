@@ -10,11 +10,10 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
-import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
+import io.kestra.plugin.runpod.RunPodPagination;
 import io.kestra.plugin.runpod.models.Endpoint;
 import io.kestra.plugin.runpod.models.EndpointPage;
-import io.kestra.plugin.runpod.models.Pagination;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -24,16 +23,9 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.io.BufferedOutputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
 
 @SuperBuilder
 @ToString
@@ -42,7 +34,9 @@ import java.util.Set;
 @NoArgsConstructor
 @Schema(
     title = "List RunPod serverless endpoints",
-    description = "Lists serverless endpoints across all cursor pages. The API key must have the serverless:read scope."
+    description = """
+        Lists serverless endpoints across all cursor pages. The API key must have the serverless:read scope.
+        """
 )
 @Plugin(
     examples = {
@@ -67,15 +61,17 @@ import java.util.Set;
     }
 )
 public class List extends AbstractRunPodTask implements RunnableTask<List.Output> {
-    private static final int MAX_PAGES = 10_000;
-
-    @Schema(title = "Page size", description = "Number of endpoints requested per API call, from 1 to 1000. Defaults to 100.")
+    @Schema(title = "Page size", description = """
+        Number of endpoints requested per API call, from 1 to 1000. Defaults to 100.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
     private Property<Integer> limit = Property.ofValue(100);
 
-    @Schema(title = "How to fetch the results", description = "FETCH returns all endpoints, FETCH_ONE returns the first endpoint, STORE writes endpoints to Kestra internal storage, and NONE returns only the count. Defaults to FETCH.")
+    @Schema(title = "How to fetch the results", description = """
+        FETCH returns all endpoints, FETCH_ONE returns the first endpoint, STORE writes endpoints to Kestra internal storage, and NONE returns only the count. Defaults to FETCH.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
@@ -89,22 +85,9 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
         }
         FetchType rFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
 
-        java.util.List<Endpoint> rows = rFetchType == FetchType.FETCH ? new ArrayList<>() : null;
-        Endpoint row = null;
-        long size = 0;
-        String cursor = null;
-        Set<String> seenCursors = new HashSet<>();
-        Path storedFile = rFetchType == FetchType.STORE ? runContext.workingDir().createTempFile(".ion").toFile().toPath() : null;
-
-        try (HttpClient client = openClient(runContext);
-             OutputStream storedRows = storedFile == null ? null :
-                 new BufferedOutputStream(Files.newOutputStream(storedFile), FileSerde.BUFFER_SIZE)) {
-            int pageCount = 0;
-            while (true) {
-                if (++pageCount > MAX_PAGES) {
-                    throw new IllegalStateException("RunPod serverless endpoint listing exceeded " + MAX_PAGES + " pages");
-                }
-
+        RunPodPagination.Result<Endpoint> result;
+        try (HttpClient client = openClient(runContext)) {
+            result = RunPodPagination.fetch(runContext, rFetchType, "serverless endpoint", cursor -> {
                 String path = "/v2/serverless?limit=" + rPageSize;
                 if (cursor != null) {
                     path += "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
@@ -121,45 +104,11 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
                 }
 
                 EndpointPage page = response.getBody();
-                if (page == null || page.getEndpoints() == null || page.getPagination() == null) {
-                    throw new IllegalStateException("RunPod returned a serverless endpoint page missing endpoints or pagination");
-                }
-                Pagination pagination = page.getPagination();
-                if (pagination.getHasNextPage() == null) {
-                    throw new IllegalStateException("RunPod returned serverless endpoint pagination without hasNextPage");
-                }
-
-                if (rFetchType == FetchType.FETCH_ONE && !page.getEndpoints().isEmpty()) {
-                    row = page.getEndpoints().getFirst();
-                    size = 1;
-                    break;
-                }
-                for (Endpoint endpoint : page.getEndpoints()) {
-                    if (rFetchType == FetchType.FETCH) {
-                        rows.add(endpoint);
-                    } else if (rFetchType == FetchType.STORE) {
-                        FileSerde.write(storedRows, endpoint);
-                    }
-                    size++;
-                }
-
-                if (!pagination.getHasNextPage()) {
-                    break;
-                }
-                String nextCursor = pagination.getNextCursor();
-                if (nextCursor == null || nextCursor.isBlank()) {
-                    throw new IllegalStateException("RunPod reported another serverless endpoint page without a next cursor");
-                }
-                if (!seenCursors.add(nextCursor)) {
-                    throw new IllegalStateException("RunPod repeated a serverless endpoint pagination cursor");
-                }
-                cursor = nextCursor;
-            }
+                return page == null ? null : new RunPodPagination.Page<>(page.getEndpoints(), page.getPagination());
+            });
         }
-
-        URI uri = storedFile == null ? null : runContext.storage().putFile(storedFile.toFile());
-        runContext.logger().info("Listed {} RunPod serverless endpoints", size);
-        return Output.builder().rows(rows).row(row).size(size).uri(uri).build();
+        runContext.logger().info("Listed {} RunPod serverless endpoints", result.size());
+        return Output.builder().rows(result.rows()).row(result.row()).size(result.size()).uri(result.uri()).build();
     }
 
     @Builder

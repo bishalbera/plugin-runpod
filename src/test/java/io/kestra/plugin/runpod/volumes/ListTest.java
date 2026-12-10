@@ -2,19 +2,14 @@ package io.kestra.plugin.runpod.volumes;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.core.serializers.FileSerde;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -185,8 +180,8 @@ class ListTest {
     }
 
     private static List task(WireMockRuntimeInfo info, Property<Integer> limit, FetchType fetchType) {
-        return TestList.builder()
-            .id("list-volumes")
+        return List.builder()
+            .id(IdUtils.create())
             .type(List.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
@@ -195,17 +190,4 @@ class ListTest {
             .build();
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestList extends List {
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

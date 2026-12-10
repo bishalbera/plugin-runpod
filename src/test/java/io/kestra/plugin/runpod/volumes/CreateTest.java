@@ -4,18 +4,14 @@ import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import com.github.tomakehurst.wiremock.http.Fault;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.runpod.models.NetworkVolume;
+import io.kestra.plugin.runpod.models.VolumeType;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -91,9 +87,9 @@ class CreateTest {
         }
         assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue("training-dataset"),
             Property.ofValue(50), Property.ofValue(" "), null).run(runContextFactory.of()));
-        assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue("training-dataset"),
-            Property.ofValue(50), Property.ofValue("US-KS-2"), Property.ofValue("FAST"))
-            .run(runContextFactory.of()));
+        assertThrows(IllegalVariableEvaluationException.class, () -> task(info, Property.ofValue("training-dataset"),
+            Property.ofValue(50), Property.ofValue("US-KS-2"), Property.ofExpression("{{ tier }}"))
+            .run(runContextFactory.of(Map.of("tier", "FAST"))));
 
         verify(0, postRequestedFor(urlEqualTo("/v2/network-volumes")));
     }
@@ -189,9 +185,9 @@ class CreateTest {
     }
 
     private Create task(WireMockRuntimeInfo info, Property<String> name, Property<Integer> size,
-                        Property<String> dataCenter, Property<String> type) {
-        return TestCreate.builder()
-            .id("create-volume")
+                        Property<String> dataCenter, Property<VolumeType> type) {
+        return Create.builder()
+            .id(IdUtils.create())
             .type(Create.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
@@ -202,19 +198,4 @@ class CreateTest {
             .build();
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestCreate extends Create {
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .allowFailed(configuration.getAllowFailed())
-                .timeout(configuration.getTimeout())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

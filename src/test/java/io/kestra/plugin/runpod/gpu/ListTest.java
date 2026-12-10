@@ -3,19 +3,16 @@ package io.kestra.plugin.runpod.gpu;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.runpod.models.GpuCatalog;
+import io.kestra.plugin.runpod.models.GpuCloud;
+import io.kestra.plugin.runpod.models.GpuProduct;
 import io.kestra.plugin.runpod.models.GpuType;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -76,10 +73,10 @@ class ListTest {
             {"gpus":[{"id":"NVIDIA L4","price":{"secure":0.4},"availability":"HIGH"}]}
             """);
 
-        List task = TestList.builder().id("list-gpus").type(List.class.getName())
+        List task = List.builder().id(IdUtils.create()).type(List.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
-            .product(Property.ofValue("POD"))
+            .product(Property.ofValue(GpuProduct.POD))
             .build();
 
         assertEquals("HIGH", task.run(runContextFactory.of()).getGpus().getFirst().getAvailability());
@@ -91,20 +88,20 @@ class ListTest {
     void acceptsEmptyGpuCatalog(WireMockRuntimeInfo info) throws Exception {
         stubJson("?include=AVAILABILITY&product=SERVERLESS&count=1&cloud=SECURE", "{\"gpus\":[]}");
 
-        GpuCatalog output = task(info, Property.ofValue("SERVERLESS"), Property.ofValue(1),
-            Property.ofValue("SECURE")).run(runContextFactory.of());
+        GpuCatalog output = task(info, Property.ofValue(GpuProduct.SERVERLESS), Property.ofValue(1),
+            Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of());
 
         assertTrue(output.getGpus().isEmpty());
     }
 
     @Test
     void rejectsInvalidFiltersBeforeSendingCredentials(WireMockRuntimeInfo info) {
-        assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue("PODS"),
-            Property.ofValue(1), Property.ofValue("SECURE")).run(runContextFactory.of()));
-        assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue("POD"),
-            Property.ofValue(0), Property.ofValue("SECURE")).run(runContextFactory.of()));
-        assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue("POD"),
-            Property.ofValue(1), Property.ofValue("PUBLIC")).run(runContextFactory.of()));
+        assertThrows(IllegalVariableEvaluationException.class, () -> task(info, Property.ofExpression("{{ product }}"),
+            Property.ofValue(1), Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of(Map.of("product", "PODS"))));
+        assertThrows(IllegalArgumentException.class, () -> task(info, Property.ofValue(GpuProduct.POD),
+            Property.ofValue(0), Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of()));
+        assertThrows(IllegalVariableEvaluationException.class, () -> task(info, Property.ofValue(GpuProduct.POD),
+            Property.ofValue(1), Property.ofExpression("{{ cloud }}")).run(runContextFactory.of(Map.of("cloud", "PUBLIC"))));
 
         verify(0, getRequestedFor(urlPathEqualTo(CATALOG_PATH)));
     }
@@ -116,8 +113,8 @@ class ListTest {
             """);
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> task(info, Property.ofValue("POD"), Property.ofValue(1),
-                Property.ofValue("SECURE")).run(runContextFactory.of()));
+            () -> task(info, Property.ofValue(GpuProduct.POD), Property.ofValue(1),
+                Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("missing id, price, or availability"));
     }
@@ -127,8 +124,8 @@ class ListTest {
         stubJson("?include=AVAILABILITY&product=POD&count=1&cloud=SECURE", "{}");
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> task(info, Property.ofValue("POD"), Property.ofValue(1),
-                Property.ofValue("SECURE")).run(runContextFactory.of()));
+            () -> task(info, Property.ofValue(GpuProduct.POD), Property.ofValue(1),
+                Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("missing gpus"));
     }
@@ -140,16 +137,16 @@ class ListTest {
                 .withBody("{\"title\":\"Forbidden\"}")));
 
         HttpClientResponseException error = assertThrows(HttpClientResponseException.class,
-            () -> task(info, Property.ofValue("POD"), Property.ofValue(1),
-                Property.ofValue("SECURE")).run(runContextFactory.of()));
+            () -> task(info, Property.ofValue(GpuProduct.POD), Property.ofValue(1),
+                Property.ofValue(GpuCloud.SECURE)).run(runContextFactory.of()));
 
         assertEquals(403, error.getResponse().getStatus().getCode());
         assertTrue(error.getMessage().contains("required scope"));
     }
 
-    private TestList task(WireMockRuntimeInfo info, Property<String> product,
-                          Property<Integer> count, Property<String> cloud) {
-        return TestList.builder().id("list-gpus").type(List.class.getName())
+    private List task(WireMockRuntimeInfo info, Property<GpuProduct> product,
+                          Property<Integer> count, Property<GpuCloud> cloud) {
+        return List.builder().id(IdUtils.create()).type(List.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .product(product).count(count).cloud(cloud)
@@ -161,17 +158,4 @@ class ListTest {
             .withHeader("Content-Type", "application/json").withBody(body)));
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestList extends List {
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

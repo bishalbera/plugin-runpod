@@ -57,6 +57,9 @@ dependencies {
  **********************************************************************************************************************/
 test {
     useJUnitPlatform()
+    systemProperty 'javax.net.ssl.trustStore', file('src/test/resources/wiremock-truststore.p12').absolutePath
+    systemProperty 'javax.net.ssl.trustStorePassword', 'password'
+    systemProperty 'javax.net.ssl.trustStoreType', 'PKCS12'
 }
 
 dependencies {

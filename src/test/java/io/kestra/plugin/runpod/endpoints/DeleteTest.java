@@ -2,18 +2,12 @@ package io.kestra.plugin.runpod.endpoints;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -104,8 +98,8 @@ class DeleteTest {
 
     @Test
     void rejectsPlainHttpBeforeSendingCredentials(WireMockRuntimeInfo info) {
-        Delete task = TestDelete.builder()
-            .id("delete-endpoint")
+        Delete task = Delete.builder()
+            .id(IdUtils.create())
             .type(Delete.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(info.getHttpBaseUrl()))
@@ -131,8 +125,8 @@ class DeleteTest {
     }
 
     private Delete task(WireMockRuntimeInfo info, Property<String> endpointId) {
-        return TestDelete.builder()
-            .id("delete-endpoint")
+        return Delete.builder()
+            .id(IdUtils.create())
             .type(Delete.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
@@ -140,17 +134,4 @@ class DeleteTest {
             .build();
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestDelete extends Delete {
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

@@ -27,7 +27,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Delete a RunPod network volume",
-    description = "Permanently deletes a network volume and its stored data. RunPod rejects deletion during the first five minutes after creation. The API key must have the volumes:write scope."
+    description = """
+        Permanently deletes a network volume and its stored data. RunPod rejects deletion during the first five minutes after creation. The API key must have the volumes:write scope.
+        """
 )
 @Plugin(
     examples = {

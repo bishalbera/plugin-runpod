@@ -10,6 +10,8 @@ import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.runners.RunContext;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.models.GpuCatalog;
+import io.kestra.plugin.runpod.models.GpuCloud;
+import io.kestra.plugin.runpod.models.GpuProduct;
 import io.kestra.plugin.runpod.models.GpuType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -20,7 +22,6 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.util.Set;
 
 @SuperBuilder
 @ToString
@@ -29,7 +30,9 @@ import java.util.Set;
 @NoArgsConstructor
 @Schema(
     title = "List RunPod GPU types",
-    description = "Lists GPU types, prices, and current availability for an explicit deployment product. Requires the catalog:read API key scope. Availability is a snapshot and does not reserve capacity."
+    description = """
+        Lists GPU types, prices, and current availability for an explicit deployment product. Requires the catalog:read API key scope. Availability is a snapshot and does not reserve capacity.
+        """
 )
 @Plugin(
     examples = {
@@ -55,39 +58,36 @@ import java.util.Set;
     }
 )
 public class List extends AbstractRunPodTask implements RunnableTask<GpuCatalog> {
-    private static final Set<String> PRODUCTS = Set.of("POD", "CLUSTER", "SERVERLESS");
-    private static final Set<String> CLOUDS = Set.of("SECURE", "COMMUNITY");
-
-    @Schema(title = "Product", description = "Deployment context for availability: POD, CLUSTER, or SERVERLESS. Required because stock varies by product.")
+    @Schema(title = "Product", description = """
+        Deployment context for availability: POD, CLUSTER, or SERVERLESS. Required because stock varies by product.
+        """)
     @NotNull
     @PluginProperty(group = "main")
-    private Property<String> product;
+    private Property<GpuProduct> product;
 
-    @Schema(title = "GPU count", description = "Number of GPUs required by a deployment. Defaults to 1.")
+    @Schema(title = "GPU count", description = """
+        Number of GPUs required by a deployment. Defaults to 1.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
     private Property<Integer> count = Property.ofValue(1);
 
-    @Schema(title = "Cloud", description = "Cloud context for availability: SECURE or COMMUNITY. Defaults to SECURE.")
+    @Schema(title = "Cloud", description = """
+        Cloud context for availability: SECURE or COMMUNITY. Defaults to SECURE.
+        """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    private Property<String> cloud = Property.ofValue("SECURE");
+    private Property<GpuCloud> cloud = Property.ofValue(GpuCloud.SECURE);
 
     @Override
     public GpuCatalog run(RunContext runContext) throws Exception {
-        String rProduct = requireRendered(runContext, product, String.class, "Product");
+        GpuProduct rProduct = requireRendered(runContext, product, GpuProduct.class, "Product");
         int rCount = requireRendered(runContext, count, Integer.class, "GPU count");
-        String rCloud = requireRendered(runContext, cloud, String.class, "Cloud");
-        if (!PRODUCTS.contains(rProduct)) {
-            throw new IllegalArgumentException("Product must be POD, CLUSTER, or SERVERLESS");
-        }
+        GpuCloud rCloud = requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
         if (rCount < 1) {
             throw new IllegalArgumentException("GPU count must be at least 1");
-        }
-        if (!CLOUDS.contains(rCloud)) {
-            throw new IllegalArgumentException("Cloud must be SECURE or COMMUNITY");
         }
 
         HttpRequest request = HttpRequest.builder()

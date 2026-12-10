@@ -2,12 +2,8 @@ package io.kestra.plugin.runpod.gpu;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
-import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.exceptions.InvalidTriggerConfigurationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.conditions.ConditionContext;
 import io.kestra.core.models.executions.Execution;
@@ -17,9 +13,9 @@ import io.kestra.core.models.triggers.TriggerContext;
 import io.kestra.core.runners.DefaultRunContext;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.plugin.runpod.models.GpuCloud;
+import io.kestra.plugin.runpod.models.GpuProduct;
 import jakarta.inject.Inject;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -57,7 +53,7 @@ class CapacityTriggerTest {
     @Test
     void firstAvailableCheckFiresAndPublishesTypedOutput(WireMockRuntimeInfo info) throws Exception {
         stubGpu("HIGH");
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
 
         Optional<Execution> execution = evaluate(trigger, flowId);
@@ -86,7 +82,7 @@ class CapacityTriggerTest {
             .whenScenarioStateIs("none-again").willReturn(gpuResponse("NONE")).willSetStateTo("low"));
         stubFor(get(urlEqualTo(GPU_PATH + DEFAULT_QUERY)).inScenario("capacity-transitions")
             .whenScenarioStateIs("low").willReturn(gpuResponse("LOW")));
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
 
         assertFalse(evaluate(trigger, flowId).isPresent());
@@ -110,9 +106,18 @@ class CapacityTriggerTest {
     }
 
     @Test
+    void stateKeysDoNotCollideWhenFlowAndTriggerIdsContainUnderscores(WireMockRuntimeInfo info) throws Exception {
+        stubGpu("HIGH");
+        String flowId = newFlowId();
+
+        assertTrue(evaluate(trigger(info, "c"), flowId + "_b").isPresent());
+        assertTrue(evaluate(trigger(info, "b_c"), flowId).isPresent());
+    }
+
+    @Test
     void apiErrorDoesNotRearmOrFire(WireMockRuntimeInfo info) throws Exception {
         stubGpu("HIGH");
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
         assertTrue(evaluate(trigger, flowId).isPresent());
 
@@ -130,7 +135,7 @@ class CapacityTriggerTest {
     @Test
     void temporaryServerErrorPreservesAvailabilityState(WireMockRuntimeInfo info) throws Exception {
         stubGpu("MEDIUM");
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
         assertTrue(evaluate(trigger, flowId).isPresent());
 
@@ -150,7 +155,7 @@ class CapacityTriggerTest {
         stubFor(get(urlEqualTo(GPU_PATH + DEFAULT_QUERY))
             .willReturn(aResponse().withStatus(404).withHeader("Content-Type", "application/problem+json")
                 .withBody("{\"title\":\"Not Found\"}")));
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
 
         HttpClientResponseException error = assertThrows(HttpClientResponseException.class,
@@ -165,7 +170,7 @@ class CapacityTriggerTest {
         stubFor(get(urlEqualTo(GPU_PATH + DEFAULT_QUERY)).willReturn(aResponse().withStatus(200)
             .withHeader("Content-Type", "application/json")
             .withBody("{\"id\":\"" + GPU_ID + "\"}")));
-        TestTrigger trigger = trigger(info);
+        CapacityTrigger trigger = trigger(info);
         String flowId = newFlowId();
 
         assertThrows(IllegalStateException.class, () -> evaluate(trigger, flowId));
@@ -183,13 +188,13 @@ class CapacityTriggerTest {
 
         String twoGpuQuery = "?include=AVAILABILITY&product=POD&count=2&cloud=COMMUNITY";
         stubFor(get(urlEqualTo(GPU_PATH + twoGpuQuery)).willReturn(gpuResponse("LOW")));
-        TestTrigger changed = TestTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
+        CapacityTrigger changed = CapacityTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .gpuType(Property.ofExpression("{{ vars.gpuType }}"))
-            .product(Property.ofValue("POD"))
+            .product(Property.ofValue(GpuProduct.POD))
             .count(Property.ofValue(2))
-            .cloud(Property.ofValue("COMMUNITY"))
+            .cloud(Property.ofValue(GpuCloud.COMMUNITY))
             .build();
 
         assertTrue(evaluate(changed, flowId).isPresent());
@@ -198,7 +203,7 @@ class CapacityTriggerTest {
 
     @Test
     void rejectsInvalidInputsAndTooFrequentPollingBeforeRequest(WireMockRuntimeInfo info) {
-        TestTrigger invalidInterval = TestTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
+        CapacityTrigger invalidInterval = CapacityTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .gpuType(Property.ofValue(GPU_ID))
@@ -208,7 +213,7 @@ class CapacityTriggerTest {
         assertThrows(InvalidTriggerConfigurationException.class,
             () -> evaluate(invalidInterval, newFlowId()));
 
-        TestTrigger invalidCount = TestTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
+        CapacityTrigger invalidCount = CapacityTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .gpuType(Property.ofValue(GPU_ID))
@@ -218,7 +223,7 @@ class CapacityTriggerTest {
         verify(0, getRequestedFor(urlPathMatching("/v2/catalog/gpus/.*")));
     }
 
-    private Optional<Execution> evaluate(TestTrigger trigger, String flowId) throws Exception {
+    private Optional<Execution> evaluate(CapacityTrigger trigger, String flowId) throws Exception {
         Flow flow = Flow.builder().id(flowId).namespace("company.team").tenantId("main")
             .revision(1).variables(Map.of("gpuType", GPU_ID)).tasks(List.of()).build();
         TriggerContext triggerContext = TriggerContext.builder().tenantId("main")
@@ -230,8 +235,12 @@ class CapacityTriggerTest {
         return trigger.evaluate(conditionContext, triggerContext);
     }
 
-    private TestTrigger trigger(WireMockRuntimeInfo info) {
-        return TestTrigger.builder().id("capacity").type(CapacityTrigger.class.getName())
+    private CapacityTrigger trigger(WireMockRuntimeInfo info) {
+        return trigger(info, "capacity");
+    }
+
+    private CapacityTrigger trigger(WireMockRuntimeInfo info, String id) {
+        return CapacityTrigger.builder().id(id).type(CapacityTrigger.class.getName())
             .apiKey(Property.ofValue("local-test-key"))
             .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
             .gpuType(Property.ofExpression("{{ vars.gpuType }}"))
@@ -251,20 +260,4 @@ class CapacityTriggerTest {
             .withBody("{\"id\":\"" + GPU_ID + "\",\"availability\":\"" + availability + "\"}");
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestTrigger extends CapacityTrigger {
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration)
-            throws IllegalVariableEvaluationException {
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .allowFailed(configuration.getAllowFailed())
-                .timeout(configuration.getTimeout())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }

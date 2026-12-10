@@ -14,6 +14,7 @@ import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.models.NetworkVolume;
+import io.kestra.plugin.runpod.models.VolumeType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -33,7 +34,9 @@ import java.util.Map;
 @NoArgsConstructor
 @Schema(
     title = "Create a RunPod network volume",
-    description = "Creates a billable persistent network volume. It keeps incurring storage charges until deleted, and RunPod does not allow deletion during its first five minutes. The API key must have the volumes:write scope."
+    description = """
+        Creates a billable persistent network volume. It keeps incurring storage charges until deleted, and RunPod does not allow deletion during its first five minutes. The API key must have the volumes:write scope.
+        """
 )
 @Plugin(
     examples = {
@@ -59,7 +62,9 @@ import java.util.Map;
     }
 )
 public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVolume> {
-    @Schema(title = "Volume name", description = "Human-readable name for the network volume. Names do not have to be unique.")
+    @Schema(title = "Volume name", description = """
+        Human-readable name for the network volume. Names do not have to be unique.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> name;
@@ -74,16 +79,18 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
     @PluginProperty(group = "main")
     private Property<String> dataCenter;
 
-    @Schema(title = "Storage tier", description = "Optional STANDARD or HIGH_PERFORMANCE. When omitted, RunPod uses the data center's default tier.")
+    @Schema(title = "Storage tier", description = """
+        Optional STANDARD or HIGH_PERFORMANCE. When omitted, RunPod uses the data center's default tier.
+        """)
     @PluginProperty(group = "main")
-    private Property<String> volumeType;
+    private Property<VolumeType> volumeType;
 
     @Override
     public NetworkVolume run(RunContext runContext) throws Exception {
         String rName = requireRendered(runContext, name, String.class, "Volume name");
         Integer rSize = requireRendered(runContext, size, Integer.class, "Size in GB");
         String rDataCenter = requireRendered(runContext, dataCenter, String.class, "Data center");
-        String rType = volumeType == null ? null : runContext.render(volumeType).as(String.class).orElse(null);
+        VolumeType rType = volumeType == null ? null : runContext.render(volumeType).as(VolumeType.class).orElse(null);
 
         if (rName.isBlank()) {
             throw new IllegalArgumentException("Volume name must not be blank");
@@ -94,16 +101,13 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
         if (rDataCenter.isBlank()) {
             throw new IllegalArgumentException("Data center must not be blank");
         }
-        if (rType != null && !"STANDARD".equals(rType) && !"HIGH_PERFORMANCE".equals(rType)) {
-            throw new IllegalArgumentException("Storage tier must be STANDARD or HIGH_PERFORMANCE");
-        }
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("name", rName);
         payload.put("size", rSize);
         payload.put("dataCenter", rDataCenter);
         if (rType != null) {
-            payload.put("type", rType);
+            payload.put("type", rType.name());
         }
         HttpRequest request = HttpRequest.builder()
             .method("POST")

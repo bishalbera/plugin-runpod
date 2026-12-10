@@ -27,7 +27,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Get a RunPod Pod",
-    description = "Retrieves a Pod by ID from the RunPod API v2. The API key must have the pods:read scope."
+    description = """
+        Retrieves a Pod by ID from the RunPod API v2. The API key must have the pods:read scope.
+        """
 )
 @Plugin(
     examples = {

@@ -27,7 +27,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Delete a RunPod Pod",
-    description = "Permanently terminates a Pod and releases its compute. Host-local persistent storage is destroyed; network volumes are detached, not deleted. The API key must have the pods:write scope."
+    description = """
+        Permanently terminates a Pod and releases its compute. Host-local persistent storage is destroyed; network volumes are detached, not deleted. The API key must have the pods:write scope.
+        """
 )
 @Plugin(
     examples = {

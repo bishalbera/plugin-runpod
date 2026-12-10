@@ -27,7 +27,9 @@ import lombok.experimental.SuperBuilder;
 @NoArgsConstructor
 @Schema(
     title = "Get a RunPod serverless endpoint",
-    description = "Retrieves an endpoint by ID from the RunPod resource management API. The API key must have the serverless:read scope."
+    description = """
+        Retrieves an endpoint by ID from the RunPod resource management API. The API key must have the serverless:read scope.
+        """
 )
 @Plugin(
     examples = {

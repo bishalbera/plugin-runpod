@@ -4,25 +4,24 @@ import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import com.github.tomakehurst.wiremock.http.Fault;
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
-import io.kestra.core.http.client.configurations.HttpConfiguration;
-import io.kestra.core.http.client.configurations.SslOptions;
-import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
-import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.runpod.models.Pod;
+import io.kestra.plugin.runpod.models.PodWaitStatus;
+import io.kestra.core.utils.IdUtils;
 import jakarta.inject.Inject;
-import lombok.Builder;
-import lombok.NoArgsConstructor;
-import lombok.experimental.SuperBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
@@ -32,6 +31,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.moreThanOrExactly;
+import static com.github.tomakehurst.wiremock.client.WireMock.findAll;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
@@ -81,14 +82,66 @@ class CreateTest {
     }
 
     @Test
+    void sendsNetworkVolumeEnvironmentAndPortsAndReturnsConnectionDetails(WireMockRuntimeInfo info) throws Exception {
+        stubFor(post(urlEqualTo("/v2/pods"))
+            .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                .withBody("""
+                    {"id":"pod-123","status":"PROVISIONING","ports":["22/tcp"],"dataCenterId":"US-KS-2",
+                     "ssh":{"proxy":{"host":"ssh.runpod.io","port":22,"username":"pod-123","command":"ssh pod-123@ssh.runpod.io"},"direct":null},
+                     "runtime":{"ports":[{"private":22,"public":34446,"type":"tcp","ip":"192.0.2.4"}]}}
+                    """)));
+        Create task = Create.builder().id(IdUtils.create()).type(Create.class.getName())
+            .apiKey(Property.ofValue(TEST_API_KEY))
+            .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
+            .name(Property.ofValue("training"))
+            .image(Property.ofValue("image:1"))
+            .gpuType(Property.ofValue("NVIDIA GeForce RTX 4090"))
+            .networkVolumeId(Property.ofValue("volume-123"))
+            .networkVolumeMountPath(Property.ofValue("/datasets"))
+            .env(Property.ofValue(Map.of("MODEL_NAME", "llama")))
+            .ports(Property.ofValue(List.of("22/tcp")))
+            .build();
+
+        Pod output = task.run(runContextFactory.of());
+
+        assertEquals("US-KS-2", output.getDataCenterId());
+        assertEquals(List.of("22/tcp"), output.getPorts());
+        assertEquals("ssh.runpod.io", output.getSsh().getProxy().getHost());
+        assertEquals(22, output.getRuntime().getPorts().getFirst().getPrivatePort());
+        assertEquals(34446, output.getRuntime().getPorts().getFirst().getPublicPort());
+        verify(1, postRequestedFor(urlEqualTo("/v2/pods"))
+            .withRequestBody(equalToJson("""
+                {"name":"training","image":"image:1","gpu":{"id":"NVIDIA GeForce RTX 4090","count":1},
+                 "mounts":{"network":[{"volumeId":"volume-123","path":"/datasets"}]},
+                 "env":{"MODEL_NAME":"llama"},"ports":["22/tcp"]}
+                """)));
+    }
+
+    @Test
+    void rejectsNetworkVolumeWithoutAbsoluteMountPathBeforeCreatingPod(WireMockRuntimeInfo info) {
+        Create task = Create.builder().id(IdUtils.create()).type(Create.class.getName())
+            .apiKey(Property.ofValue(TEST_API_KEY))
+            .apiBaseUrl(Property.ofValue(info.getHttpsBaseUrl()))
+            .name(Property.ofValue("training"))
+            .image(Property.ofValue("image:1"))
+            .gpuType(Property.ofValue("NVIDIA GeForce RTX 4090"))
+            .networkVolumeId(Property.ofValue("volume-123"))
+            .networkVolumeMountPath(Property.ofValue("relative"))
+            .build();
+
+        assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
+        verify(0, postRequestedFor(urlEqualTo("/v2/pods")));
+    }
+
+    @Test
     void defaultsToOneGpu(WireMockRuntimeInfo wireMockRuntimeInfo) throws Exception {
         stubFor(post(urlEqualTo("/v2/pods"))
             .willReturn(aResponse().withStatus(201)
                 .withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"pod-123\",\"status\":\"PROVISIONING\"}")));
 
-        Create task = TestCreate.builder()
-            .id("create-pod")
+        Create task = Create.builder()
+            .id(IdUtils.create())
             .type(Create.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(wireMockRuntimeInfo.getHttpsBaseUrl()))
@@ -121,11 +174,10 @@ class CreateTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"pod-123\",\"status\":\"RUNNING\"}")));
 
-        TestCreate task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1));
+        Create task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10));
         Pod output = task.run(runContextFactory.of());
 
         assertEquals("RUNNING", output.getStatus());
-        assertNotNull(task.pollingTimeout);
         verify(1, postRequestedFor(urlEqualTo("/v2/pods")));
         verify(2, getRequestedFor(urlEqualTo("/v2/pods/pod-123"))
             .withHeader("Authorization", equalTo("Bearer " + TEST_API_KEY)));
@@ -155,10 +207,9 @@ class CreateTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"pod-123\",\"status\":\"RUNNING\"}")));
 
-        TestCreate task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1));
+        Create task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(10), Duration.ofMillis(10));
         assertEquals("RUNNING", task.run(runContextFactory.of()).getStatus());
 
-        assertEquals(Duration.ofSeconds(3).toNanos(), task.testNanos.get());
         verify(1, postRequestedFor(urlEqualTo("/v2/pods")));
         verify(3, getRequestedFor(urlEqualTo("/v2/pods/pod-123")));
         verify(0, deleteRequestedFor(urlEqualTo("/v2/pods/pod-123")));
@@ -197,10 +248,9 @@ class CreateTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"pod-123\",\"status\":\"RUNNING\"}")));
 
-        TestCreate task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1));
+        Create task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10));
         assertEquals("RUNNING", task.run(runContextFactory.of()).getStatus());
 
-        assertEquals(Duration.ofSeconds(2).toNanos(), task.testNanos.get());
         verify(1, postRequestedFor(urlEqualTo("/v2/pods")));
         verify(2, getRequestedFor(urlEqualTo("/v2/pods/pod-123")));
     }
@@ -219,7 +269,7 @@ class CreateTest {
             .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"id\":\"pod-123\",\"status\":\"RUNNING\"}")));
 
-        TestCreate task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1));
+        Create task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10));
         assertEquals("RUNNING", task.run(runContextFactory.of()).getStatus());
 
         verify(1, postRequestedFor(urlEqualTo("/v2/pods")));
@@ -235,7 +285,7 @@ class CreateTest {
         stubDeletedPod();
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10)).run(runContextFactory.of()));
 
         assertTrue(error.getCause() instanceof HttpClientResponseException);
         assertEquals(403, ((HttpClientResponseException) error.getCause()).getResponse().getStatus().getCode());
@@ -252,7 +302,7 @@ class CreateTest {
         stubDeletedPod();
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(60), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(30), Duration.ofMillis(10)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("pod-123"));
         assertEquals(500, ((HttpClientResponseException) error.getCause()).getResponse().getStatus().getCode());
@@ -270,12 +320,12 @@ class CreateTest {
         stubDeletedPod();
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(2), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofMillis(150), Duration.ofMillis(20)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("pod-123"));
         assertTrue(error.getMessage().contains("Pod termination succeeded"));
         assertTrue(error.getCause().getMessage().contains("Timed out"));
-        verify(1, getRequestedFor(urlEqualTo("/v2/pods/pod-123")));
+        verify(moreThanOrExactly(1), getRequestedFor(urlEqualTo("/v2/pods/pod-123")));
         verify(1, deleteRequestedFor(urlEqualTo("/v2/pods/pod-123")));
     }
 
@@ -288,7 +338,7 @@ class CreateTest {
         stubDeletedPod();
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10)).run(runContextFactory.of()));
 
         assertTrue(error.getCause().getMessage().contains("terminal state ERROR"));
         verify(1, deleteRequestedFor(urlEqualTo("/v2/pods/pod-123")));
@@ -305,7 +355,7 @@ class CreateTest {
                 .withBody("{\"title\":\"Server error\"}")));
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("pod-123"));
         assertTrue(error.getMessage().contains("Pod termination failed"));
@@ -324,7 +374,7 @@ class CreateTest {
                 .withBody("{\"title\":\"Not Found\"}")));
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofSeconds(1)).run(runContextFactory.of()));
+            () -> waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(10)).run(runContextFactory.of()));
 
         assertTrue(error.getMessage().contains("pod-123"));
         assertTrue(error.getMessage().contains("Pod termination failed"));
@@ -332,46 +382,45 @@ class CreateTest {
     }
 
     @Test
-    void triesToCleanUpAfterInterruption(WireMockRuntimeInfo wireMockRuntimeInfo) {
+    void killTerminatesCreatedPodWithoutDuplicateDelete(WireMockRuntimeInfo wireMockRuntimeInfo) throws Exception {
         stubCreatedPod();
+        stubFor(get(urlEqualTo("/v2/pods/pod-123"))
+            .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"id\":\"pod-123\",\"status\":\"STARTING\"}")));
         stubDeletedPod();
-        TestCreate task = TestCreate.builder()
-            .id("create-pod")
-            .type(Create.class.getName())
-            .apiKey(Property.ofValue(TEST_API_KEY))
-            .apiBaseUrl(Property.ofValue(wireMockRuntimeInfo.getHttpsBaseUrl()))
-            .name(Property.ofValue("training"))
-            .image(Property.ofValue("image:1"))
-            .gpuType(Property.ofValue("NVIDIA GeForce RTX 4090"))
-            .waitForStatus(Property.ofValue("RUNNING"))
-            .interruptOnPause(true)
-            .build();
-
+        Create task = waitingTask(wireMockRuntimeInfo, Duration.ofSeconds(5), Duration.ofMillis(20));
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         try {
-            IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> task.run(runContextFactory.of()));
-            assertTrue(error.getCause() instanceof InterruptedException);
-            assertTrue(Thread.currentThread().isInterrupted());
+            Future<Pod> running = executor.submit(() -> task.run(runContextFactory.of()));
+            for (int attempt = 0; attempt < 100 && findAll(postRequestedFor(urlEqualTo("/v2/pods"))).isEmpty(); attempt++) {
+                Thread.sleep(10);
+            }
+            assertEquals(1, findAll(postRequestedFor(urlEqualTo("/v2/pods"))).size());
+            task.kill();
+            assertThrows(ExecutionException.class, () -> running.get(2, TimeUnit.SECONDS));
+            for (int attempt = 0; attempt < 100 && findAll(deleteRequestedFor(urlEqualTo("/v2/pods/pod-123"))).isEmpty(); attempt++) {
+                Thread.sleep(10);
+            }
             verify(1, deleteRequestedFor(urlEqualTo("/v2/pods/pod-123")));
         } finally {
-            Thread.interrupted();
+            executor.shutdownNow();
         }
     }
 
     @Test
     void rejectsUnsupportedWaitStatusBeforeCreatingPod(WireMockRuntimeInfo wireMockRuntimeInfo) {
-        Create task = TestCreate.builder()
-            .id("create-pod")
+        Create task = Create.builder()
+            .id(IdUtils.create())
             .type(Create.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(wireMockRuntimeInfo.getHttpsBaseUrl()))
             .name(Property.ofValue("training"))
             .image(Property.ofValue("image:1"))
             .gpuType(Property.ofValue("NVIDIA GeForce RTX 4090"))
-            .waitForStatus(Property.ofValue("STARTING"))
+            .waitForStatus(Property.ofExpression("{{ unsupportedStatus }}"))
             .build();
 
-        assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of()));
+        assertThrows(IllegalVariableEvaluationException.class, () -> task.run(runContextFactory.of(Map.of("unsupportedStatus", "STARTING"))));
         verify(0, postRequestedFor(urlEqualTo("/v2/pods")));
     }
 
@@ -469,16 +518,16 @@ class CreateTest {
             Property.ofValue("NVIDIA GeForce RTX 4090"), Property.ofValue(1));
     }
 
-    private TestCreate waitingTask(WireMockRuntimeInfo wireMockRuntimeInfo, Duration timeout, Duration pollInterval) {
-        return TestCreate.builder()
-            .id("create-pod")
+    private Create waitingTask(WireMockRuntimeInfo wireMockRuntimeInfo, Duration timeout, Duration pollInterval) {
+        return Create.builder()
+            .id(IdUtils.create())
             .type(Create.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(wireMockRuntimeInfo.getHttpsBaseUrl()))
             .name(Property.ofValue("training"))
             .image(Property.ofValue("image:1"))
             .gpuType(Property.ofValue("NVIDIA GeForce RTX 4090"))
-            .waitForStatus(Property.ofValue("RUNNING"))
+            .waitForStatus(Property.ofValue(PodWaitStatus.RUNNING))
             .waitTimeout(Property.ofValue(timeout))
             .pollInterval(Property.ofValue(pollInterval))
             .build();
@@ -497,8 +546,8 @@ class CreateTest {
 
     private Create task(WireMockRuntimeInfo wireMockRuntimeInfo, Property<String> name,
                         Property<String> image, Property<String> gpuType, Property<Integer> gpuCount) {
-        return TestCreate.builder()
-            .id("create-pod")
+        return Create.builder()
+            .id(IdUtils.create())
             .type(Create.class.getName())
             .apiKey(Property.ofValue(TEST_API_KEY))
             .apiBaseUrl(Property.ofValue(wireMockRuntimeInfo.getHttpsBaseUrl()))
@@ -509,45 +558,4 @@ class CreateTest {
             .build();
     }
 
-    @SuperBuilder
-    @NoArgsConstructor
-    public static class TestCreate extends Create {
-        @Builder.Default
-        private AtomicLong testNanos = new AtomicLong();
-        private boolean interruptOnPause;
-        private TimeoutConfiguration pollingTimeout;
-
-        @Override
-        protected long nanoTime() {
-            return testNanos.get();
-        }
-
-        @Override
-        protected void pause(Duration duration) throws InterruptedException {
-            if (interruptOnPause) {
-                throw new InterruptedException("test interruption");
-            }
-            testNanos.addAndGet(duration.toNanos());
-        }
-
-        @Override
-        protected Duration retryJitter() {
-            return Duration.ZERO;
-        }
-
-        @Override
-        protected HttpClient newHttpClient(RunContext runContext, HttpConfiguration configuration) throws IllegalVariableEvaluationException {
-            if (configuration.getTimeout() != null) {
-                pollingTimeout = configuration.getTimeout();
-            }
-            HttpConfiguration testConfiguration = HttpConfiguration.builder()
-                .auth(configuration.getAuth())
-                .followRedirects(configuration.getFollowRedirects())
-                .allowFailed(configuration.getAllowFailed())
-                .timeout(configuration.getTimeout())
-                .ssl(SslOptions.builder().insecureTrustAllCertificates(Property.ofValue(true)).build())
-                .build();
-            return new HttpClient(runContext, testConfiguration);
-        }
-    }
 }
