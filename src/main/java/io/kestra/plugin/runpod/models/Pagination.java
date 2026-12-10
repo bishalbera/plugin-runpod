@@ -8,15 +8,21 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-@Schema(title = "RunPod pagination", description = "Cursor metadata returned by a paginated RunPod API request.")
+@Schema(title = "RunPod pagination", description = """
+    Cursor metadata returned by a paginated RunPod API request.
+    """)
 @Getter
 @Setter
 @NoArgsConstructor
 @AllArgsConstructor
 public class Pagination {
-    @Schema(title = "Next cursor", description = "Cursor for the next request, or null on the last page.")
+    @Schema(title = "Next cursor", description = """
+        Cursor for the next request, or null on the last page.
+        """)
     private String nextCursor;
 
-    @Schema(title = "Has next page", description = "Whether another page of results exists.")
+    @Schema(title = "Has next page", description = """
+        Whether another page of results exists.
+        """)
     private Boolean hasNextPage;
 }

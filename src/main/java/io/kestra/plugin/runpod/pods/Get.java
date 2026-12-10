@@ -68,9 +68,9 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     @Override
     public Pod run(RunContext runContext) throws Exception {
-        String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
-        String rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
-        HttpRequest request = HttpRequest.builder()
+        var rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
+        var rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + rEncodedPodId))
             .addHeader("Accept", "application/json")
@@ -89,7 +89,7 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Pod> {
             throw new IllegalStateException("Unexpected RunPod Pod response status: " + response.getStatus().getCode());
         }
 
-        Pod result = response.getBody();
+        var result = response.getBody();
         if (result == null) {
             throw new IllegalStateException("RunPod returned an empty Pod response");
         }

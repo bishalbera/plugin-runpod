@@ -2,7 +2,6 @@ package io.kestra.plugin.runpod.pods;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.kestra.core.http.HttpRequest;
-import io.kestra.core.http.HttpResponse;
 import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
 import io.kestra.core.models.annotations.Example;
@@ -17,6 +16,7 @@ import io.kestra.plugin.runpod.ResourceId;
 import io.kestra.plugin.runpod.RunPodWait;
 import io.kestra.plugin.runpod.models.Pod;
 import io.kestra.plugin.runpod.models.PodWaitStatus;
+import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -30,7 +30,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 
 @SuperBuilder
 @ToString
@@ -78,27 +77,34 @@ import java.util.concurrent.Callable;
 )
 public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
 
-    @Schema(title = "Pod name", description = "Name to assign to the new Pod.")
+    @Schema(title = "Pod name", description = """
+        Name to assign to the new Pod.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> name;
 
-    @Schema(title = "Container image", description = "Container image to run on the Pod.")
+    @Schema(title = "Container image", description = """
+        Container image to run on the Pod.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> image;
 
-    @Schema(title = "GPU type", description = "RunPod GPU type identifier, sent as gpu.id.")
+    @Schema(title = "GPU type", description = """
+        RunPod GPU type identifier, sent as gpu.id.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> gpuType;
 
-    @Schema(title = "GPU count", description = """
+    @Schema(title = "GPU count", minimum = "1", maximum = "1024", description = """
         Number of GPUs, from 1 to 1024. Defaults to 1.
         """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
+    @IntegerRange(min = 1, max = 1024)
     private Property<Integer> gpuCount = Property.ofValue(1);
 
     @Schema(title = "Network volume ID", description = """
@@ -122,7 +128,9 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
     @ToString.Exclude
     private Property<Map<String, String>> env;
 
-    @Schema(title = "Exposed ports", description = "Optional container ports in RunPod's port/protocol format, such as 8888/http or 22/tcp.")
+    @Schema(title = "Exposed ports", description = """
+        Optional container ports in RunPod's port/protocol format, such as 8888/http or 22/tcp.
+        """)
     @PluginProperty(group = "main")
     private Property<List<String>> ports;
 
@@ -150,14 +158,14 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     @Override
     public Pod run(RunContext runContext) throws Exception {
-        String rName = requireRendered(runContext, name, String.class, "Pod name");
-        String rImage = requireRendered(runContext, image, String.class, "Container image");
-        String rGpuType = requireRendered(runContext, gpuType, String.class, "GPU type");
+        var rName = requireRendered(runContext, name, String.class, "Pod name");
+        var rImage = requireRendered(runContext, image, String.class, "Container image");
+        var rGpuType = requireRendered(runContext, gpuType, String.class, "GPU type");
         int rGpuCount = requireRendered(runContext, gpuCount, Integer.class, "GPU count");
-        String rNetworkVolumeId = networkVolumeId == null ? null : runContext.render(networkVolumeId).as(String.class).orElse(null);
-        String rNetworkVolumeMountPath = requireRendered(runContext, networkVolumeMountPath, String.class, "Network volume mount path");
-        Map<String, String> rEnv = env == null ? null : runContext.render(env).asMap(String.class, String.class);
-        List<String> rPorts = ports == null ? null : runContext.render(ports).asList(String.class);
+        var rNetworkVolumeId = networkVolumeId == null ? null : runContext.render(networkVolumeId).as(String.class).orElse(null);
+        var rNetworkVolumeMountPath = requireRendered(runContext, networkVolumeMountPath, String.class, "Network volume mount path");
+        var rEnv = env == null ? null : runContext.render(env).asMap(String.class, String.class);
+        var rPorts = ports == null ? null : runContext.render(ports).asList(String.class);
 
         if (rName.isBlank() || rImage.isBlank() || rGpuType.isBlank()) {
             throw new IllegalArgumentException("Pod name, container image, and GPU type must not be blank");
@@ -177,16 +185,16 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
         if (rPorts != null && rPorts.stream().anyMatch(port -> port == null || port.isBlank())) {
             throw new IllegalArgumentException("Exposed ports must not be blank");
         }
-        PodWaitStatus rWaitForStatus = waitForStatus == null ? null : runContext.render(waitForStatus).as(PodWaitStatus.class).orElse(null);
-        Duration rTimeout = requireRendered(runContext, waitTimeout, Duration.class, "Wait timeout");
-        Duration rPollInterval = requireRendered(runContext, pollInterval, Duration.class, "Poll interval");
+        var rWaitForStatus = waitForStatus == null ? null : runContext.render(waitForStatus).as(PodWaitStatus.class).orElse(null);
+        var rTimeout = requireRendered(runContext, waitTimeout, Duration.class, "Wait timeout");
+        var rPollInterval = requireRendered(runContext, pollInterval, Duration.class, "Poll interval");
         if (rTimeout.isZero() || rTimeout.isNegative() || rPollInterval.isZero() || rPollInterval.isNegative()) {
             throw new IllegalArgumentException("Wait timeout and poll interval must be positive");
         }
-        long timeoutNanos = rTimeout.toNanos();
-        long pollIntervalNanos = rPollInterval.toNanos();
+        var timeoutNanos = rTimeout.toNanos();
+        var pollIntervalNanos = rPollInterval.toNanos();
 
-        Map<String, Object> payload = new LinkedHashMap<>();
+        var payload = new LinkedHashMap<String, Object>();
         payload.put("name", rName);
         payload.put("image", rImage);
         payload.put("gpu", Map.of("id", rGpuType, "count", rGpuCount));
@@ -200,21 +208,21 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
         if (rPorts != null) {
             payload.put("ports", rPorts);
         }
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("POST")
             .uri(controlPlaneUri(runContext, "/v2/pods"))
             .addHeader("Accept", "application/json")
             .body(nonRepeatableJsonBody(payload))
             .build();
 
-        try (HttpClient client = openClient(runContext, Duration.ofSeconds(30), true)) {
-            HttpResponse<String> response = execute(client, request, String.class);
-            int status = response.getStatus().getCode();
+        try (var client = openClient(runContext, Duration.ofSeconds(30), true)) {
+            var response = execute(client, request, String.class);
+            var status = response.getStatus().getCode();
             if (status == 202) {
                 throw new IllegalStateException("RunPod queued the create request (202); a queued request is not a created Pod");
             }
             if (status != 201) {
-                String detail = switch (status) {
+                var detail = switch (status) {
                     case 401 -> "Check the API key.";
                     case 403 -> "Check the API key's pods:write scope.";
                     case 429 -> "Check Retry-After before making another create request.";
@@ -243,52 +251,27 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
             if (rWaitForStatus == null) {
                 return result;
             }
-            String createdPodId = result.getId();
+            var createdPodId = result.getId();
             registerCancellation(() -> {
-                try (HttpClient cleanupClient = openClient(runContext, Duration.ofSeconds(30))) {
+                try (var cleanupClient = openClient(runContext, Duration.ofSeconds(30))) {
                     terminateCreatedPod(runContext, cleanupClient, createdPodId);
-                    runContext.logger().info("Terminated RunPod Pod {} after cancellation", createdPodId);
+                    runContext.logger().info("Terminated RunPod Pod {} during cleanup", createdPodId);
                     return null;
                 } catch (Exception error) {
-                    runContext.logger().error("Could not terminate RunPod Pod {} after cancellation", createdPodId, error);
+                    runContext.logger().error("Could not terminate RunPod Pod {} during cleanup", createdPodId, error);
                     throw error;
                 }
             });
             try {
-                Duration requestIdleTimeout = rTimeout.compareTo(Duration.ofSeconds(30)) < 0 ? rTimeout : Duration.ofSeconds(30);
-                try (HttpClient pollingClient = openClient(runContext, requestIdleTimeout)) {
-                    Pod ready = awaitWithinTimeout(runContext, pollingClient, result, timeoutNanos, pollIntervalNanos);
+                var requestIdleTimeout = rTimeout.compareTo(Duration.ofSeconds(30)) < 0 ? rTimeout : Duration.ofSeconds(30);
+                try (var pollingClient = openClient(runContext, requestIdleTimeout)) {
+                    var ready = awaitWithinTimeout(runContext, pollingClient, result, timeoutNanos, pollIntervalNanos);
                     clearCancellation();
                     return ready;
                 }
             } catch (Exception waitFailure) {
-                boolean interrupted = waitFailure instanceof InterruptedException || Thread.currentThread().isInterrupted();
-                if (interrupted) {
-                    Thread.interrupted();
-                }
-                Exception cleanupFailure = null;
-                Callable<Void> cleanup = claimCancellation();
-                try {
-                    if (cleanup != null) {
-                        cleanup.call();
-                    }
-                } catch (Exception error) {
-                    cleanupFailure = error;
-                    runContext.logger().error("Could not terminate RunPod Pod {} after readiness wait failed", result.getId(), error);
-                } finally {
-                    if (interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                String cleanupResult = cleanup == null ? "Pod termination was already requested" :
-                    cleanupFailure == null ? "Pod termination succeeded" : "Pod termination failed";
-                IllegalStateException error = new IllegalStateException(
-                    "Created RunPod Pod " + result.getId() + " but waiting for RUNNING failed. " + cleanupResult + ".", waitFailure
-                );
-                if (cleanupFailure != null) {
-                    error.addSuppressed(cleanupFailure);
-                }
-                throw error;
+                throw failedWait("Pod", result.getId(), "was created but waiting for RUNNING failed",
+                    "Pod termination", waitFailure);
             }
         }
     }
@@ -300,40 +283,36 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
     }
 
     private Pod awaitRunning(RunContext runContext, HttpClient client, Pod created, long timeoutNanos, long pollIntervalNanos) throws Exception {
-        String podId = created.getId();
-        String encodedPodId = ResourceId.encodePathSegment(podId, "Pod");
-        long startedAt = System.nanoTime();
-        Pod current = created;
-        while (true) {
-            if (isCancellationRequested()) {
-                throw new InterruptedException("Pod readiness wait was cancelled");
-            }
-            switch (current.getStatus() == null ? "" : current.getStatus()) {
-                case "RUNNING" -> { return current; }
-                case "PROVISIONING", "STARTING" -> { }
+        var podId = created.getId();
+        var encodedPodId = ResourceId.encodePathSegment(podId, "Pod");
+        return RunPodWait.pollUntil(created, Duration.ofNanos(pollIntervalNanos), timeoutNanos,
+            this::isCancellationRequested,
+            current -> switch (current.getStatus() == null ? "" : current.getStatus()) {
+                case "RUNNING" -> true;
+                case "PROVISIONING", "STARTING" -> false;
                 case "EXITED", "ERROR", "TERMINATED" -> throw new IllegalStateException("Pod entered terminal state " + current.getStatus());
                 default -> throw new IllegalStateException("Pod has an unknown or missing status: " + current.getStatus());
-            }
-
-            RunPodWait.pauseBeforeDeadline(Duration.ofNanos(pollIntervalNanos), startedAt, timeoutNanos,
-                "Timed out waiting for Pod to become RUNNING; last status was " + current.getStatus());
-            current = pollPod(runContext, client, encodedPodId, startedAt, timeoutNanos, current.getStatus());
-            if (current == null || !podId.equals(current.getId())) {
-                throw new IllegalStateException("RunPod returned an empty or mismatched Pod while waiting for RUNNING");
-            }
-        }
+            },
+            current -> "Timed out waiting for Pod to become RUNNING; last status was " + current.getStatus(),
+            (current, startedAt, timeout) -> {
+                var next = pollPod(runContext, client, encodedPodId, startedAt, timeout, current.getStatus());
+                if (next == null || !podId.equals(next.getId())) {
+                    throw new IllegalStateException("RunPod returned an empty or mismatched Pod while waiting for RUNNING");
+                }
+                return next;
+            });
     }
 
     private Pod pollPod(RunContext runContext, HttpClient client, String encodedPodId,
                         long startedAt, long timeoutNanos, String lastStatus) throws Exception {
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + encodedPodId))
             .addHeader("Accept", "application/json")
             .build();
 
         return RunPodWait.retryGet(() -> {
-            HttpResponse<Pod> response = execute(client, request, Pod.class);
+            var response = execute(client, request, Pod.class);
             if (response.getStatus().getCode() != 200) {
                 throw new IllegalStateException("Unexpected RunPod Pod get response status: " + response.getStatus().getCode());
             }
@@ -342,16 +321,15 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
     }
 
     private void terminateCreatedPod(RunContext runContext, HttpClient client, String podId) throws Exception {
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("DELETE")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + ResourceId.encodePathSegment(podId, "Pod")))
             .addHeader("Accept", "application/json")
             .build();
-        HttpResponse<String> response = execute(client, request, String.class);
+        var response = execute(client, request, String.class);
         if (response.getStatus().getCode() != 204) {
             throw new IllegalStateException("Unexpected RunPod Pod cleanup response status: " + response.getStatus().getCode());
         }
-        runContext.logger().info("Terminated RunPod Pod {} after readiness wait failed", podId);
     }
 
 }

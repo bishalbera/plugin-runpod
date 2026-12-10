@@ -86,7 +86,7 @@ public abstract class AbstractRunPodTask extends Task implements WorkerJobLifecy
     }
 
     protected final <T> HttpResponse<T> execute(RunContext runContext, HttpRequest request, Class<T> responseType) throws Exception {
-        try (HttpClient client = openClient(runContext)) {
+        try (var client = openClient(runContext)) {
             return execute(client, request, responseType);
         }
     }
@@ -127,6 +127,38 @@ public abstract class AbstractRunPodTask extends Task implements WorkerJobLifecy
         return cancellationRequested.get();
     }
 
+    /** Claim cleanup once, even if kill races with a failed wait, and preserve interruption. */
+    protected final IllegalStateException failedWait(String resourceLabel, String resourceId,
+                                                     String waitDescription, String cleanupAction,
+                                                     Exception waitFailure) {
+        var interrupted = waitFailure instanceof InterruptedException || Thread.currentThread().isInterrupted();
+        if (interrupted) {
+            Thread.interrupted();
+        }
+        Exception cleanupFailure = null;
+        var cleanup = claimCancellation();
+        try {
+            if (cleanup != null) {
+                cleanup.call();
+            }
+        } catch (Exception error) {
+            cleanupFailure = error;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        var outcome = cleanup == null ? cleanupAction + " was already requested" :
+            cleanupFailure == null ? cleanupAction + " succeeded" : cleanupAction + " failed; check the remote resource before retrying";
+        var result = new IllegalStateException(
+            "RunPod " + resourceLabel + " " + resourceId + " " + waitDescription + ". " + outcome + ".", waitFailure);
+        if (cleanupFailure != null) {
+            result.addSuppressed(cleanupFailure);
+        }
+        return result;
+    }
+
     @Override
     public void kill() {
         cancellationRequested.set(true);
@@ -139,7 +171,7 @@ public abstract class AbstractRunPodTask extends Task implements WorkerJobLifecy
     }
 
     private void dispatchCancellation() {
-        Callable<Void> cleanup = claimCancellation();
+        var cleanup = claimCancellation();
         if (cleanup != null) {
             Thread.ofVirtual().start(() -> {
                 try {

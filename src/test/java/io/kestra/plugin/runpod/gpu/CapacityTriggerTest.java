@@ -16,6 +16,7 @@ import io.kestra.core.runners.RunContextFactory;
 import io.kestra.plugin.runpod.models.GpuCloud;
 import io.kestra.plugin.runpod.models.GpuProduct;
 import jakarta.inject.Inject;
+import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -219,7 +220,7 @@ class CapacityTriggerTest {
             .gpuType(Property.ofValue(GPU_ID))
             .count(Property.ofValue(0))
             .build();
-        assertThrows(IllegalArgumentException.class, () -> evaluate(invalidCount, newFlowId()));
+        assertThrows(ConstraintViolationException.class, () -> evaluate(invalidCount, newFlowId()));
         verify(0, getRequestedFor(urlPathMatching("/v2/catalog/gpus/.*")));
     }
 

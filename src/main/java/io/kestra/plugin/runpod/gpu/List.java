@@ -1,7 +1,6 @@
 package io.kestra.plugin.runpod.gpu;
 
 import io.kestra.core.http.HttpRequest;
-import io.kestra.core.http.HttpResponse;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -13,6 +12,7 @@ import io.kestra.plugin.runpod.models.GpuCatalog;
 import io.kestra.plugin.runpod.models.GpuCloud;
 import io.kestra.plugin.runpod.models.GpuProduct;
 import io.kestra.plugin.runpod.models.GpuType;
+import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -65,12 +65,13 @@ public class List extends AbstractRunPodTask implements RunnableTask<GpuCatalog>
     @PluginProperty(group = "main")
     private Property<GpuProduct> product;
 
-    @Schema(title = "GPU count", description = """
-        Number of GPUs required by a deployment. Defaults to 1.
+    @Schema(title = "GPU count", minimum = "1", description = """
+        Number of GPUs required by a deployment, at least 1. Defaults to 1.
         """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
+    @IntegerRange(min = 1)
     private Property<Integer> count = Property.ofValue(1);
 
     @Schema(title = "Cloud", description = """
@@ -83,25 +84,25 @@ public class List extends AbstractRunPodTask implements RunnableTask<GpuCatalog>
 
     @Override
     public GpuCatalog run(RunContext runContext) throws Exception {
-        GpuProduct rProduct = requireRendered(runContext, product, GpuProduct.class, "Product");
+        var rProduct = requireRendered(runContext, product, GpuProduct.class, "Product");
         int rCount = requireRendered(runContext, count, Integer.class, "GPU count");
-        GpuCloud rCloud = requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
+        var rCloud = requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
         if (rCount < 1) {
             throw new IllegalArgumentException("GPU count must be at least 1");
         }
 
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(controlPlaneUri(runContext, "/v2/catalog/gpus?include=AVAILABILITY&product=" + rProduct +
                 "&count=" + rCount + "&cloud=" + rCloud))
             .addHeader("Accept", "application/json")
             .build();
 
-        HttpResponse<GpuCatalog> response = execute(runContext, request, GpuCatalog.class);
+        var response = execute(runContext, request, GpuCatalog.class);
         if (response.getStatus().getCode() != 200) {
             throw new IllegalStateException("Unexpected RunPod GPU catalog response status: " + response.getStatus().getCode());
         }
-        GpuCatalog catalog = response.getBody();
+        var catalog = response.getBody();
         if (catalog == null || catalog.getGpus() == null) {
             throw new IllegalStateException("RunPod GPU catalog response is missing gpus");
         }

@@ -28,10 +28,8 @@ import lombok.experimental.SuperBuilder;
 
 import java.net.URI;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
-import java.util.concurrent.Callable;
 
 @SuperBuilder
 @ToString
@@ -87,7 +85,9 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
     @PluginProperty(group = "connection")
     private Property<String> workloadBaseUrl = Property.ofValue(WORKLOAD_BASE_URL);
 
-    @Schema(title = "Endpoint ID", description = "ID of a queue-based RunPod serverless endpoint.")
+    @Schema(title = "Endpoint ID", description = """
+        ID of a queue-based RunPod serverless endpoint.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> endpointId;
@@ -126,29 +126,29 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
 
     @Override
     public ServerlessJob run(RunContext runContext) throws Exception {
-        String rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
-        String rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
+        var rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
+        var rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
         if (input == null) {
             throw new IllegalArgumentException("Job input is required");
         }
-        Map<String, Object> rInput = runContext.render(input).asMap(String.class, Object.class);
+        var rInput = runContext.render(input).asMap(String.class, Object.class);
         boolean rWait = requireRendered(runContext, waitForCompletion, Boolean.class, "Wait for completion");
-        Duration rTimeout = requireRendered(runContext, waitTimeout, Duration.class, "Wait timeout");
-        Duration rPollInterval = requireRendered(runContext, pollInterval, Duration.class, "Poll interval");
+        var rTimeout = requireRendered(runContext, waitTimeout, Duration.class, "Wait timeout");
+        var rPollInterval = requireRendered(runContext, pollInterval, Duration.class, "Poll interval");
         if (rTimeout.isNegative() || rTimeout.isZero() || rPollInterval.isNegative() || rPollInterval.isZero()) {
             throw new IllegalArgumentException("Wait timeout and poll interval must be positive");
         }
-        long timeoutNanos = rTimeout.toNanos();
-        long pollIntervalNanos = rPollInterval.toNanos();
+        var timeoutNanos = rTimeout.toNanos();
+        var pollIntervalNanos = rPollInterval.toNanos();
 
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("POST")
             .uri(workloadUri(runContext, "/v2/" + rEncodedEndpointId + "/run"))
             .addHeader("Accept", "application/json")
             .body(nonRepeatableJsonBody(Map.of("input", rInput)))
             .build();
 
-        try (HttpClient client = openClient(runContext, Duration.ofSeconds(30), true)) {
+        try (var client = openClient(runContext, Duration.ofSeconds(30), true)) {
             HttpResponse<String> response;
             try {
                 response = execute(client, request, String.class);
@@ -160,7 +160,7 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
             if (response.getStatus().getCode() < 200 || response.getStatus().getCode() >= 300) {
                 throw submissionResponseError(response);
             }
-            ServerlessJob submitted = parseJob(response.getBody(), "submission");
+            var submitted = parseJob(response.getBody(), "submission");
             runContext.logger().info("Submitted RunPod serverless job {} to endpoint {}", submitted.getId(), rEndpointId);
             if (!rWait) {
                 return storeLargeOutput(runContext, submitted);
@@ -169,18 +169,18 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
             registerCancellation(() -> {
                 try {
                     cancelJob(runContext, rEncodedEndpointId, submitted.getId());
-                    runContext.logger().info("Cancelled RunPod serverless job {} after cancellation", submitted.getId());
+                    runContext.logger().info("Cancelled RunPod serverless job {} during cleanup", submitted.getId());
                     return null;
                 } catch (Exception error) {
-                    runContext.logger().error("Could not cancel RunPod serverless job {} after cancellation", submitted.getId(), error);
+                    runContext.logger().error("Could not cancel RunPod serverless job {} during cleanup", submitted.getId(), error);
                     throw error;
                 }
             });
 
             try {
-                Duration idleTimeout = rTimeout.compareTo(Duration.ofSeconds(30)) < 0 ? rTimeout : Duration.ofSeconds(30);
+                var idleTimeout = rTimeout.compareTo(Duration.ofSeconds(30)) < 0 ? rTimeout : Duration.ofSeconds(30);
                 ServerlessJob completed;
-                try (HttpClient pollingClient = openClient(runContext, idleTimeout, true)) {
+                try (var pollingClient = openClient(runContext, idleTimeout, true)) {
                     completed = awaitWithinTimeout(runContext, pollingClient, rEncodedEndpointId, submitted,
                         timeoutNanos, pollIntervalNanos);
                 }
@@ -194,7 +194,8 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
                     clearCancellation();
                     throw waitFailure;
                 }
-                throw cancelAfterFailedWait(runContext, rEncodedEndpointId, submitted.getId(), waitFailure);
+                throw failedWait("serverless job", submitted.getId(), "did not complete while waiting",
+                    "Job cancellation", waitFailure);
             }
         }
     }
@@ -207,42 +208,36 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
 
     private ServerlessJob awaitJob(RunContext runContext, HttpClient client, String encodedEndpointId,
                                    ServerlessJob submitted, long timeoutNanos, long pollIntervalNanos) throws Exception {
-        long startedAt = System.nanoTime();
-        ServerlessJob current = submitted;
-        while (true) {
-            if (isCancellationRequested()) {
-                throw new InterruptedException("RunPod serverless job wait was cancelled");
-            }
-            switch (current.getStatus()) {
-                case "COMPLETED" -> { return current; }
+        return RunPodWait.pollUntil(submitted, Duration.ofNanos(pollIntervalNanos), timeoutNanos,
+            this::isCancellationRequested,
+            current -> switch (current.getStatus() == null ? "" : current.getStatus()) {
+                case "COMPLETED" -> true;
                 case "FAILED", "CANCELLED", "TIMED_OUT" -> throw new JobTerminalException(
                     "RunPod serverless job " + submitted.getId() + " ended with status " + current.getStatus());
-                case "IN_QUEUE", "IN_PROGRESS" -> { }
+                case "IN_QUEUE", "IN_PROGRESS" -> false;
                 default -> throw new IllegalStateException("RunPod serverless job " + submitted.getId() +
                     " has an unknown status: " + current.getStatus());
-            }
-
-            RunPodWait.pauseBeforeDeadline(Duration.ofNanos(pollIntervalNanos), startedAt, timeoutNanos,
-                "Timed out waiting for RunPod serverless job " + submitted.getId());
-            current = pollJob(runContext, client, encodedEndpointId, submitted.getId(), startedAt, timeoutNanos);
-        }
+            },
+            current -> "Timed out waiting for RunPod serverless job " + submitted.getId(),
+            (current, startedAt, timeout) -> pollJob(runContext, client, encodedEndpointId,
+                submitted.getId(), startedAt, timeout));
     }
 
     private ServerlessJob pollJob(RunContext runContext, HttpClient client, String encodedEndpointId,
                                   String jobId, long startedAt, long timeoutNanos) throws Exception {
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(workloadUri(runContext, "/v2/" + encodedEndpointId + "/status/" + ResourceId.encodePathSegment(jobId, "Job")))
             .addHeader("Accept", "application/json")
             .build();
 
         return RunPodWait.retryGet(() -> {
-            HttpResponse<String> response = execute(client, request, String.class);
-            int status = response.getStatus().getCode();
+            var response = execute(client, request, String.class);
+            var status = response.getStatus().getCode();
             if (status != 200) {
                 throw new HttpClientResponseException("RunPod job " + jobId + " status check failed (" + status + ")", response);
             }
-            ServerlessJob job = parseJob(response.getBody(), "status");
+            var job = parseJob(response.getBody(), "status");
             if (!jobId.equals(job.getId())) {
                 throw new IllegalStateException("RunPod returned a different job ID while polling " + jobId);
             }
@@ -250,51 +245,18 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
         }, startedAt, timeoutNanos, "Timed out waiting for RunPod serverless job " + jobId);
     }
 
-    private IllegalStateException cancelAfterFailedWait(RunContext runContext, String encodedEndpointId,
-                                                        String jobId, Exception waitFailure) {
-        boolean interrupted = waitFailure instanceof InterruptedException || Thread.currentThread().isInterrupted();
-        if (interrupted) {
-            Thread.interrupted();
-        }
-        Exception cancelFailure = null;
-        Callable<Void> cleanup = claimCancellation();
-        try {
-            if (cleanup != null) {
-                cleanup.call();
-            }
-            runContext.logger().info("Cancelled RunPod serverless job {} after wait failed", jobId);
-        } catch (Exception error) {
-            cancelFailure = error;
-            runContext.logger().error("Could not cancel RunPod serverless job {} after wait failed; check its status before resubmitting", jobId);
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        IllegalStateException result = new IllegalStateException(
-            "RunPod serverless job " + jobId + " did not complete while waiting. " +
-                (cleanup == null ? "Job cancellation was already requested." :
-                    cancelFailure == null ? "Job cancellation succeeded." : "Job cancellation failed; check the job before resubmitting."),
-            waitFailure
-        );
-        if (cancelFailure != null) {
-            result.addSuppressed(cancelFailure);
-        }
-        return result;
-    }
-
     private void cancelJob(RunContext runContext, String encodedEndpointId, String jobId) throws Exception {
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("POST")
             .uri(workloadUri(runContext, "/v2/" + encodedEndpointId + "/cancel/" + ResourceId.encodePathSegment(jobId, "Job")))
             .addHeader("Accept", "application/json")
             .build();
-        try (HttpClient client = openClient(runContext, Duration.ofSeconds(30), true)) {
-            HttpResponse<String> response = execute(client, request, String.class);
+        try (var client = openClient(runContext, Duration.ofSeconds(30), true)) {
+            var response = execute(client, request, String.class);
             if (response.getStatus().getCode() < 200 || response.getStatus().getCode() >= 300) {
                 throw new HttpClientResponseException("RunPod job cancellation failed (" + response.getStatus().getCode() + ")", response);
             }
-            ServerlessJob cancelled = parseJob(response.getBody(), "cancellation");
+            var cancelled = parseJob(response.getBody(), "cancellation");
             if (!jobId.equals(cancelled.getId()) || !"CANCELLED".equals(cancelled.getStatus())) {
                 throw new IllegalStateException("RunPod did not confirm cancellation of job " + jobId);
             }
@@ -326,9 +288,9 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
         if (json.length <= INLINE_OUTPUT_LIMIT_BYTES) {
             return job;
         }
-        Path file = runContext.workingDir().createTempFile(".json").toFile().toPath();
+        var file = runContext.workingDir().createTempFile(".json").toFile().toPath();
         Files.write(file, json);
-        URI uri = runContext.storage().putFile(file.toFile());
+        var uri = runContext.storage().putFile(file.toFile());
         runContext.logger().info("Stored large output for RunPod serverless job {} at {}", job.getId(), uri);
         return job.toBuilder().output(null).outputUri(uri).build();
     }
@@ -337,8 +299,8 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
         if (response == null) {
             throw new IllegalStateException("RunPod job submission response was unavailable. The job may have been queued; do not submit it again blindly.");
         }
-        int status = response.getStatus().getCode();
-        String detail = switch (status) {
+        var status = response.getStatus().getCode();
+        var detail = switch (status) {
             case 400 -> "Check the endpoint ID and input JSON.";
             case 401 -> "Check the API key.";
             case 403 -> "Check API key permissions for the endpoint.";

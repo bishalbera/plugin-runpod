@@ -55,16 +55,18 @@ import lombok.experimental.SuperBuilder;
 )
 public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutput> {
 
-    @Schema(title = "Pod ID", description = "ID of the RunPod Pod to terminate.")
+    @Schema(title = "Pod ID", description = """
+        ID of the RunPod Pod to terminate.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> podId;
 
     @Override
     public VoidOutput run(RunContext runContext) throws Exception {
-        String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
-        String rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
-        HttpRequest request = HttpRequest.builder()
+        var rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
+        var rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
+        var request = HttpRequest.builder()
             .method("DELETE")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + rEncodedPodId))
             .addHeader("Accept", "application/json")
@@ -75,7 +77,7 @@ public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutpu
             response = execute(runContext, request, String.class);
         } catch (HttpClientResponseException error) {
             if (error.getResponse() != null) {
-                int status = error.getResponse().getStatus().getCode();
+                var status = error.getResponse().getStatus().getCode();
                 if (status == 404) {
                     throw new HttpClientResponseException("RunPod Pod not found (404). Check podId.", error.getResponse());
                 }

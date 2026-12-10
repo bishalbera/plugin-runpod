@@ -19,13 +19,13 @@ import io.kestra.core.models.triggers.TriggerService;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.core.storages.kv.KVMetadata;
-import io.kestra.core.storages.kv.KVValue;
 import io.kestra.core.storages.kv.KVValueAndMetadata;
 import io.kestra.plugin.runpod.ResourceId;
 import io.kestra.plugin.runpod.RunPodHttp;
 import io.kestra.plugin.runpod.models.GpuType;
 import io.kestra.plugin.runpod.models.GpuCloud;
 import io.kestra.plugin.runpod.models.GpuProduct;
+import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -99,7 +99,9 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     @PluginProperty(group = "connection")
     private Property<String> apiBaseUrl = Property.ofValue(RunPodHttp.CONTROL_PLANE_BASE_URL);
 
-    @Schema(title = "GPU type", description = "GPU type ID from the RunPod catalog, such as NVIDIA H100 80GB HBM3.")
+    @Schema(title = "GPU type", description = """
+        GPU type ID from the RunPod catalog, such as NVIDIA H100 80GB HBM3.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> gpuType;
@@ -112,12 +114,13 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     @PluginProperty(group = "main")
     private Property<GpuProduct> product = Property.ofValue(GpuProduct.POD);
 
-    @Schema(title = "GPU count", description = """
-        Number of GPUs needed by the deployment. Defaults to 1.
+    @Schema(title = "GPU count", minimum = "1", description = """
+        Number of GPUs needed by the deployment, at least 1. Defaults to 1.
         """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
+    @IntegerRange(min = 1)
     private Property<Integer> count = Property.ofValue(1);
 
     @Schema(title = "Cloud", description = """
@@ -134,35 +137,35 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         """)
     @NotNull
     @Builder.Default
-    @PluginProperty(group = "processing")
+    @PluginProperty(group = "execution")
     private Duration interval = Duration.ofMinutes(5);
 
     @Override
     public Optional<Execution> evaluate(ConditionContext conditionContext, TriggerContext context) throws Exception {
         validateInterval();
-        RunContext runContext = conditionContext.getRunContext();
-        String rGpuType = RunPodHttp.requireRendered(runContext, gpuType, String.class, "GPU type");
-        String rEncodedGpuType = ResourceId.encodePathSegment(rGpuType, "GPU type");
-        GpuProduct rProduct = RunPodHttp.requireRendered(runContext, product, GpuProduct.class, "Product");
+        var runContext = conditionContext.getRunContext();
+        var rGpuType = RunPodHttp.requireRendered(runContext, gpuType, String.class, "GPU type");
+        var rEncodedGpuType = ResourceId.encodePathSegment(rGpuType, "GPU type");
+        var rProduct = RunPodHttp.requireRendered(runContext, product, GpuProduct.class, "Product");
         int rCount = RunPodHttp.requireRendered(runContext, count, Integer.class, "GPU count");
-        GpuCloud rCloud = RunPodHttp.requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
+        var rCloud = RunPodHttp.requireRendered(runContext, cloud, GpuCloud.class, "Cloud");
         if (rCount < 1) {
             throw new IllegalArgumentException("GPU count must be at least 1");
         }
 
-        String stateKey = STATE_PREFIX + context.getFlowId().length() + "_" + context.getFlowId() +
+        var stateKey = STATE_PREFIX + context.getFlowId().length() + "_" + context.getFlowId() +
             "_" + context.getTriggerId().length() + "_" + context.getTriggerId();
-        CapacityState previous = readState(runContext, context, stateKey);
-        String path = "/v2/catalog/gpus/" + rEncodedGpuType + "?include=AVAILABILITY&product=" + rProduct +
+        var previous = readState(runContext, context, stateKey);
+        var path = "/v2/catalog/gpus/" + rEncodedGpuType + "?include=AVAILABILITY&product=" + rProduct +
             "&count=" + rCount + "&cloud=" + rCloud;
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(RunPodHttp.uri(runContext, apiBaseUrl, RunPodHttp.CONTROL_PLANE_BASE_URL, path))
             .addHeader("Accept", "application/json")
             .build();
 
         GpuType gpu;
-        try (HttpClient client = new HttpClient(runContext,
+        try (var client = new HttpClient(runContext,
             RunPodHttp.configuration(runContext, apiKey, Duration.ofSeconds(30), false))) {
             HttpResponse<GpuType> response;
             try {
@@ -181,13 +184,13 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
         if (gpu == null || !rGpuType.equals(gpu.getId()) || gpu.getAvailability() == null) {
             throw new IllegalStateException("RunPod GPU capacity response is missing the requested GPU ID or availability");
         }
-        String availability = gpu.getAvailability();
+        var availability = gpu.getAvailability();
         if (!"NONE".equals(availability) && !AVAILABLE_LEVELS.contains(availability)) {
             throw new IllegalStateException("RunPod returned an unknown GPU availability: " + availability);
         }
 
-        boolean available = !"NONE".equals(availability);
-        CapacityState current = new CapacityState(rGpuType, rProduct.name(), rCount, rCloud.name(), available);
+        var available = !"NONE".equals(availability);
+        var current = new CapacityState(rGpuType, rProduct.name(), rCount, rCloud.name(), available);
         if (current.equals(previous)) {
             return Optional.empty();
         }
@@ -196,9 +199,9 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
             return Optional.empty();
         }
 
-        Output output = Output.builder().gpuType(rGpuType).availability(availability)
+        var output = Output.builder().gpuType(rGpuType).availability(availability)
             .product(rProduct.name()).count(rCount).cloud(rCloud.name()).build();
-        Execution execution = TriggerService.generateExecution(this, conditionContext, context, output);
+        var execution = TriggerService.generateExecution(this, conditionContext, context, output);
         writeState(runContext, context, stateKey, current);
         runContext.logger().info("RunPod GPU type {} became available ({})", rGpuType, availability);
         return Optional.of(execution);
@@ -224,14 +227,14 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     }
 
     private CapacityState readState(RunContext runContext, TriggerContext context, String key) throws Exception {
-        Optional<KVValue> saved = runContext.namespaceKv(context.getNamespace()).getValue(key);
+        var saved = runContext.namespaceKv(context.getNamespace()).getValue(key);
         if (saved.isEmpty()) {
             return null;
         }
         if (!(saved.get().value() instanceof byte[] bytes)) {
             throw new IllegalStateException("RunPod GPU capacity trigger state has an unexpected format");
         }
-        CapacityState state = JacksonMapper.ofJson().readValue(bytes, CapacityState.class);
+        var state = JacksonMapper.ofJson().readValue(bytes, CapacityState.class);
         if (state == null || state.gpuType() == null || state.product() == null || state.cloud() == null || state.count() < 1) {
             throw new IllegalStateException("RunPod GPU capacity trigger state is incomplete");
         }
@@ -250,19 +253,29 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "GPU type", description = "GPU type ID whose capacity became available.")
+        @Schema(title = "GPU type", description = """
+            GPU type ID whose capacity became available.
+            """)
         private final String gpuType;
 
-        @Schema(title = "Availability", description = "Current RunPod capacity category: LOW, MEDIUM, or HIGH.")
+        @Schema(title = "Availability", description = """
+            Current RunPod capacity category: LOW, MEDIUM, or HIGH.
+            """)
         private final String availability;
 
-        @Schema(title = "Product", description = "Deployment context used for the capacity check.")
+        @Schema(title = "Product", description = """
+            Deployment context used for the capacity check.
+            """)
         private final String product;
 
-        @Schema(title = "GPU count", description = "Number of GPUs used for the capacity check.")
+        @Schema(title = "GPU count", description = """
+            Number of GPUs used for the capacity check.
+            """)
         private final Integer count;
 
-        @Schema(title = "Cloud", description = "Cloud context used for the capacity check.")
+        @Schema(title = "Cloud", description = """
+            Cloud context used for the capacity check.
+            """)
         private final String cloud;
     }
 }

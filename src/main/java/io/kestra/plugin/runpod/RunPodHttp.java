@@ -37,7 +37,7 @@ public final class RunPodHttp {
         }
 
         var baseUri = URI.create(rBaseUrl);
-        String host = baseUri.getHost();
+        var host = baseUri.getHost();
         if (!"https".equalsIgnoreCase(baseUri.getScheme()) || host == null ||
             baseUri.getUserInfo() != null || baseUri.getRawQuery() != null || baseUri.getRawFragment() != null ||
             (baseUri.getRawPath() != null && !baseUri.getRawPath().isEmpty() && !"/".equals(baseUri.getRawPath()))) {
@@ -59,7 +59,7 @@ public final class RunPodHttp {
             throw new IllegalArgumentException("RunPod API key must not be blank");
         }
 
-        HttpConfiguration.HttpConfigurationBuilder configuration = HttpConfiguration.builder()
+        var configuration = HttpConfiguration.builder()
             .auth(BearerAuthConfiguration.builder().token(Property.ofValue(rApiKey)).build())
             .followRedirects(Property.ofValue(false))
             .allowFailed(Property.ofValue(allowFailed));
@@ -76,15 +76,15 @@ public final class RunPodHttp {
         try {
             return client.request(request, responseType);
         } catch (HttpClientResponseException error) {
-            HttpResponse<?> failedResponse = error.getResponse();
+            var failedResponse = error.getResponse();
             if (failedResponse == null) {
                 throw error;
             }
-            String message = switch (failedResponse.getStatus().getCode()) {
+            var message = switch (failedResponse.getStatus().getCode()) {
                 case 401 -> "RunPod rejected the request (401). Check the API key.";
                 case 403 -> "RunPod rejected the request (403). Check the API key's required scope.";
                 case 429 -> {
-                    String retryAfter = failedResponse.getHeaders() == null ? null :
+                    var retryAfter = failedResponse.getHeaders() == null ? null :
                         failedResponse.getHeaders().firstValue("retry-after").orElse(null);
                     yield "RunPod rate limit exceeded (429)." +
                         (retryAfter == null ? " Check Retry-After before retrying." : " Retry after " + retryAfter + " second(s).");

@@ -6,10 +6,8 @@ import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.runpod.models.Pagination;
 
 import java.io.BufferedOutputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -33,17 +31,17 @@ public final class RunPodPagination {
 
     public static <T> Result<T> fetch(RunContext runContext, FetchType fetchType, String resource,
                                       PageFetcher<T> pageFetcher) throws Exception {
-        List<T> rows = fetchType == FetchType.FETCH ? new ArrayList<>() : null;
+        var rows = fetchType == FetchType.FETCH ? new ArrayList<T>() : null;
         T row = null;
-        long size = 0;
+        var size = 0L;
         String cursor = null;
         var seenCursors = new HashSet<String>();
-        Path storedFile = fetchType == FetchType.STORE ?
+        var storedFile = fetchType == FetchType.STORE ?
             runContext.workingDir().createTempFile(".ion").toFile().toPath() : null;
 
-        try (OutputStream storedRows = storedFile == null ? null :
+        try (var storedRows = storedFile == null ? null :
             new BufferedOutputStream(Files.newOutputStream(storedFile), FileSerde.BUFFER_SIZE)) {
-            int pageCount = 0;
+            var pageCount = 0;
             while (true) {
                 if (++pageCount > MAX_PAGES) {
                     throw new IllegalStateException("RunPod " + resource + " listing exceeded " + MAX_PAGES + " pages");

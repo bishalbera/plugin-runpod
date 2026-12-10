@@ -54,16 +54,18 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutput> {
-    @Schema(title = "Network volume ID", description = "ID of the RunPod network volume to delete.")
+    @Schema(title = "Network volume ID", description = """
+        ID of the RunPod network volume to delete.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> volumeId;
 
     @Override
     public VoidOutput run(RunContext runContext) throws Exception {
-        String rVolumeId = requireRendered(runContext, volumeId, String.class, "Network volume ID");
-        String rEncodedVolumeId = ResourceId.encodePathSegment(rVolumeId, "Network volume");
-        HttpRequest request = HttpRequest.builder()
+        var rVolumeId = requireRendered(runContext, volumeId, String.class, "Network volume ID");
+        var rEncodedVolumeId = ResourceId.encodePathSegment(rVolumeId, "Network volume");
+        var request = HttpRequest.builder()
             .method("DELETE")
             .uri(controlPlaneUri(runContext, "/v2/network-volumes/" + rEncodedVolumeId))
             .addHeader("Accept", "application/json")
@@ -74,7 +76,7 @@ public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutpu
             response = execute(runContext, request, String.class);
         } catch (HttpClientResponseException error) {
             if (error.getResponse() != null) {
-                int status = error.getResponse().getStatus().getCode();
+                var status = error.getResponse().getStatus().getCode();
                 if (status == 404) {
                     throw new HttpClientResponseException("RunPod network volume not found (404). Check volumeId.", error.getResponse());
                 }

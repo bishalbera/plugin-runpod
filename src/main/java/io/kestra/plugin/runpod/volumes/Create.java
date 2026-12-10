@@ -2,8 +2,6 @@ package io.kestra.plugin.runpod.volumes;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.kestra.core.http.HttpRequest;
-import io.kestra.core.http.HttpResponse;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.HttpClientResponseException;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
@@ -15,6 +13,7 @@ import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.models.NetworkVolume;
 import io.kestra.plugin.runpod.models.VolumeType;
+import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.EqualsAndHashCode;
@@ -25,7 +24,6 @@ import lombok.experimental.SuperBuilder;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
-import java.util.Map;
 
 @SuperBuilder
 @ToString
@@ -69,12 +67,17 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
     @PluginProperty(group = "main")
     private Property<String> name;
 
-    @Schema(title = "Size in GB", description = "Storage capacity to allocate, from 10 to 4096 GB.")
+    @Schema(title = "Size in GB", minimum = "10", maximum = "4096", description = """
+        Storage capacity to allocate, from 10 to 4096 GB.
+        """)
     @NotNull
     @PluginProperty(group = "main")
+    @IntegerRange(min = 10, max = 4096)
     private Property<Integer> size;
 
-    @Schema(title = "Data center", description = "RunPod data center in which to create the volume, such as US-KS-2.")
+    @Schema(title = "Data center", description = """
+        RunPod data center in which to create the volume, such as US-KS-2.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> dataCenter;
@@ -87,10 +90,10 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
 
     @Override
     public NetworkVolume run(RunContext runContext) throws Exception {
-        String rName = requireRendered(runContext, name, String.class, "Volume name");
-        Integer rSize = requireRendered(runContext, size, Integer.class, "Size in GB");
-        String rDataCenter = requireRendered(runContext, dataCenter, String.class, "Data center");
-        VolumeType rType = volumeType == null ? null : runContext.render(volumeType).as(VolumeType.class).orElse(null);
+        var rName = requireRendered(runContext, name, String.class, "Volume name");
+        var rSize = requireRendered(runContext, size, Integer.class, "Size in GB");
+        var rDataCenter = requireRendered(runContext, dataCenter, String.class, "Data center");
+        var rType = volumeType == null ? null : runContext.render(volumeType).as(VolumeType.class).orElse(null);
 
         if (rName.isBlank()) {
             throw new IllegalArgumentException("Volume name must not be blank");
@@ -102,25 +105,25 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
             throw new IllegalArgumentException("Data center must not be blank");
         }
 
-        Map<String, Object> payload = new LinkedHashMap<>();
+        var payload = new LinkedHashMap<String, Object>();
         payload.put("name", rName);
         payload.put("size", rSize);
         payload.put("dataCenter", rDataCenter);
         if (rType != null) {
             payload.put("type", rType.name());
         }
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("POST")
             .uri(controlPlaneUri(runContext, "/v2/network-volumes"))
             .addHeader("Accept", "application/json")
             .body(nonRepeatableJsonBody(payload))
             .build();
 
-        try (HttpClient client = openClient(runContext, Duration.ofSeconds(30), true)) {
-            HttpResponse<String> response = execute(client, request, String.class);
-            int status = response.getStatus().getCode();
+        try (var client = openClient(runContext, Duration.ofSeconds(30), true)) {
+            var response = execute(client, request, String.class);
+            var status = response.getStatus().getCode();
             if (status != 201) {
-                String detail = switch (status) {
+                var detail = switch (status) {
                     case 400, 422 -> "Check name, size, dataCenter, and type.";
                     case 401 -> "Check the API key.";
                     case 403 -> "Check the API key's volumes:write scope.";

@@ -1,8 +1,6 @@
 package io.kestra.plugin.runpod.volumes;
 
 import io.kestra.core.http.HttpRequest;
-import io.kestra.core.http.HttpResponse;
-import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
 import io.kestra.core.models.annotations.PluginProperty;
@@ -14,6 +12,7 @@ import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.RunPodPagination;
 import io.kestra.plugin.runpod.models.NetworkVolume;
 import io.kestra.plugin.runpod.models.NetworkVolumePage;
+import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -57,12 +56,13 @@ import java.nio.charset.StandardCharsets;
     }
 )
 public class List extends AbstractRunPodTask implements RunnableTask<List.Output> {
-    @Schema(title = "Page size", description = """
+    @Schema(title = "Page size", minimum = "1", maximum = "1000", description = """
         Number of network volumes requested per API call, from 1 to 1000. Defaults to 100.
         """)
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
+    @IntegerRange(min = 1, max = 1000)
     private Property<Integer> limit = Property.ofValue(100);
 
     @Schema(title = "How to fetch the results", description = """
@@ -79,27 +79,27 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
         if (rPageSize < 1 || rPageSize > 1000) {
             throw new IllegalArgumentException("Page size must be between 1 and 1000");
         }
-        FetchType rFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
+        var rFetchType = requireRendered(runContext, fetchType, FetchType.class, "Fetch type");
 
         RunPodPagination.Result<NetworkVolume> result;
-        try (HttpClient client = openClient(runContext)) {
+        try (var client = openClient(runContext)) {
             result = RunPodPagination.fetch(runContext, rFetchType, "network volume", cursor -> {
-                String path = "/v2/network-volumes?limit=" + rPageSize;
+                var path = "/v2/network-volumes?limit=" + rPageSize;
                 if (cursor != null) {
                     path += "&cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
                 }
-                HttpRequest request = HttpRequest.builder()
+                var request = HttpRequest.builder()
                     .method("GET")
                     .uri(controlPlaneUri(runContext, path))
                     .addHeader("Accept", "application/json")
                     .build();
 
-                HttpResponse<NetworkVolumePage> response = execute(client, request, NetworkVolumePage.class);
+                var response = execute(client, request, NetworkVolumePage.class);
                 if (response.getStatus().getCode() != 200) {
                     throw new IllegalStateException("Unexpected RunPod network volume list response status: " + response.getStatus().getCode());
                 }
 
-                NetworkVolumePage page = response.getBody();
+                var page = response.getBody();
                 return page == null ? null : new RunPodPagination.Page<>(page.getNetworkVolumes(), page.getPagination());
             });
         }
@@ -110,16 +110,24 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "Fetched network volumes", description = "Populated when fetchType is FETCH.")
+        @Schema(title = "Fetched network volumes", description = """
+            Populated when fetchType is FETCH.
+            """)
         private final java.util.List<NetworkVolume> rows;
 
-        @Schema(title = "First network volume", description = "Populated when fetchType is FETCH_ONE.")
+        @Schema(title = "First network volume", description = """
+            Populated when fetchType is FETCH_ONE.
+            """)
         private final NetworkVolume row;
 
-        @Schema(title = "Number of network volumes", description = "Number of volumes fetched for FETCH or FETCH_ONE, stored for STORE, or counted for NONE.")
+        @Schema(title = "Number of network volumes", description = """
+            Number of volumes fetched for FETCH or FETCH_ONE, stored for STORE, or counted for NONE.
+            """)
         private final Long size;
 
-        @Schema(title = "Stored data URI", description = "Populated when fetchType is STORE; points to an Ion file in Kestra internal storage.")
+        @Schema(title = "Stored data URI", description = """
+            Populated when fetchType is STORE; points to an Ion file in Kestra internal storage.
+            """)
         private final URI uri;
     }
 }

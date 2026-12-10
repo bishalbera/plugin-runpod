@@ -12,6 +12,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** Bounded waits and read-only status request retries. Mutating requests must never use this class. */
 public final class RunPodWait {
@@ -43,7 +46,7 @@ public final class RunPodWait {
 
     public static void pauseBeforeDeadline(Duration delay, long startedAt, long timeoutNanos,
                                            String timeoutMessage) throws InterruptedException {
-        long remainingNanos = timeoutNanos - (System.nanoTime() - startedAt);
+        var remainingNanos = timeoutNanos - (System.nanoTime() - startedAt);
         if (remainingNanos <= 0) {
             throw new IllegalStateException(timeoutMessage);
         }
@@ -51,6 +54,30 @@ public final class RunPodWait {
         if (System.nanoTime() - startedAt >= timeoutNanos) {
             throw new IllegalStateException(timeoutMessage);
         }
+    }
+
+    /** Poll a resource until its caller-specific status check reports completion. */
+    public static <T> T pollUntil(T initial, Duration interval, long timeoutNanos,
+                                  BooleanSupplier cancelled, Predicate<T> completed,
+                                  Function<T, String> timeoutMessage, StatusPoller<T> poller) throws Exception {
+        var startedAt = System.nanoTime();
+        var current = initial;
+        while (true) {
+            if (cancelled.getAsBoolean()) {
+                throw new InterruptedException("RunPod wait was cancelled");
+            }
+            if (completed.test(current)) {
+                return current;
+            }
+            var message = timeoutMessage.apply(current);
+            pauseBeforeDeadline(interval, startedAt, timeoutNanos, message);
+            current = poller.poll(current, startedAt, timeoutNanos);
+        }
+    }
+
+    @FunctionalInterface
+    public interface StatusPoller<T> {
+        T poll(T current, long startedAt, long timeoutNanos) throws Exception;
     }
 
     public static <T> T retryGet(Callable<T> request, long startedAt, long timeoutNanos,
@@ -63,7 +90,7 @@ public final class RunPodWait {
             try {
                 return request.call();
             } catch (HttpClientResponseException error) {
-                int status = error.getResponse() == null ? 0 : error.getResponse().getStatus().getCode();
+                var status = error.getResponse() == null ? 0 : error.getResponse().getStatus().getCode();
                 if (status != 429 && status < 500) {
                     throw error;
                 }
@@ -96,12 +123,12 @@ public final class RunPodWait {
         if (response == null || response.getHeaders() == null) {
             return null;
         }
-        String value = response.getHeaders().firstValue("Retry-After").orElse(null);
+        var value = response.getHeaders().firstValue("Retry-After").orElse(null);
         if (value == null) {
             return null;
         }
         try {
-            long seconds = Long.parseLong(value.trim());
+            var seconds = Long.parseLong(value.trim());
             return seconds >= 0 ? Duration.ofSeconds(Math.min(seconds, Math.max(1L, timeoutNanos / 1_000_000_000L))) : null;
         } catch (NumberFormatException ignored) {
             return null;

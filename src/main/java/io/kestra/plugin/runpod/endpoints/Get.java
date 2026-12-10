@@ -57,16 +57,18 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Get extends AbstractRunPodTask implements RunnableTask<Endpoint> {
-    @Schema(title = "Endpoint ID", description = "ID of the RunPod serverless endpoint to retrieve.")
+    @Schema(title = "Endpoint ID", description = """
+        ID of the RunPod serverless endpoint to retrieve.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> endpointId;
 
     @Override
     public Endpoint run(RunContext runContext) throws Exception {
-        String rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
-        String rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
-        HttpRequest request = HttpRequest.builder()
+        var rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
+        var rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
+        var request = HttpRequest.builder()
             .method("GET")
             .uri(controlPlaneUri(runContext, "/v2/serverless/" + rEncodedEndpointId))
             .addHeader("Accept", "application/json")
@@ -85,7 +87,7 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Endpoint> {
             throw new IllegalStateException("Unexpected RunPod serverless endpoint response status: " + response.getStatus().getCode());
         }
 
-        Endpoint result = response.getBody();
+        var result = response.getBody();
         if (result == null) {
             throw new IllegalStateException("RunPod returned an empty serverless endpoint response");
         }

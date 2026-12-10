@@ -27,7 +27,9 @@ import java.util.Map;
 @NoArgsConstructor
 public abstract class AbstractPodActionTask extends AbstractRunPodTask implements RunnableTask<Pod> {
 
-    @Schema(title = "Pod ID", description = "ID of the RunPod Pod whose state will change.")
+    @Schema(title = "Pod ID", description = """
+        ID of the RunPod Pod whose state will change.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> podId;
@@ -38,10 +40,10 @@ public abstract class AbstractPodActionTask extends AbstractRunPodTask implement
 
     @Override
     public final Pod run(RunContext runContext) throws Exception {
-        String rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
-        String rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
+        var rPodId = requireRendered(runContext, podId, String.class, "Pod ID");
+        var rEncodedPodId = ResourceId.encodePathSegment(rPodId, "Pod");
 
-        HttpRequest request = HttpRequest.builder()
+        var request = HttpRequest.builder()
             .method("POST")
             .uri(controlPlaneUri(runContext, "/v2/pods/" + rEncodedPodId + "/action"))
             .addHeader("Accept", "application/json")
@@ -53,7 +55,7 @@ public abstract class AbstractPodActionTask extends AbstractRunPodTask implement
             response = execute(runContext, request, Pod.class);
         } catch (HttpClientResponseException error) {
             if (error.getResponse() != null) {
-                int status = error.getResponse().getStatus().getCode();
+                var status = error.getResponse().getStatus().getCode();
                 if (status == 404) {
                     throw new HttpClientResponseException("RunPod Pod not found (404). Check podId.", error.getResponse());
                 }
@@ -67,7 +69,7 @@ public abstract class AbstractPodActionTask extends AbstractRunPodTask implement
             throw new IllegalStateException("Unexpected RunPod Pod " + action() + " response status: " + response.getStatus().getCode());
         }
 
-        Pod result = response.getBody();
+        var result = response.getBody();
         if (result == null) {
             throw new IllegalStateException("RunPod returned an empty Pod response");
         }

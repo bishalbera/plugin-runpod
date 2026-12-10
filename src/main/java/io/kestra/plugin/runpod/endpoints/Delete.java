@@ -54,16 +54,18 @@ import lombok.experimental.SuperBuilder;
     }
 )
 public class Delete extends AbstractRunPodTask implements RunnableTask<VoidOutput> {
-    @Schema(title = "Endpoint ID", description = "ID of the RunPod serverless endpoint to delete.")
+    @Schema(title = "Endpoint ID", description = """
+        ID of the RunPod serverless endpoint to delete.
+        """)
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> endpointId;
 
     @Override
     public VoidOutput run(RunContext runContext) throws Exception {
-        String rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
-        String rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
-        HttpRequest request = HttpRequest.builder()
+        var rEndpointId = requireRendered(runContext, endpointId, String.class, "Endpoint ID");
+        var rEncodedEndpointId = ResourceId.encodePathSegment(rEndpointId, "Endpoint");
+        var request = HttpRequest.builder()
             .method("DELETE")
             .uri(controlPlaneUri(runContext, "/v2/serverless/" + rEncodedEndpointId))
             .addHeader("Accept", "application/json")
