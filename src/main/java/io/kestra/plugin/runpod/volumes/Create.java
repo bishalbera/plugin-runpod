@@ -13,9 +13,10 @@ import io.kestra.core.serializers.JacksonMapper;
 import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.models.NetworkVolume;
 import io.kestra.plugin.runpod.models.VolumeType;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -72,8 +73,7 @@ public class Create extends AbstractRunPodTask implements RunnableTask<NetworkVo
         """)
     @NotNull
     @PluginProperty(group = "main")
-    @IntegerRange(min = 10, max = 4096)
-    private Property<Integer> size;
+    private Property<@Min(10) @Max(4096) Integer> size;
 
     @Schema(title = "Data center", description = """
         RunPod data center in which to create the volume, such as US-KS-2.

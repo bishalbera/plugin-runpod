@@ -12,9 +12,9 @@ import io.kestra.plugin.runpod.models.GpuCatalog;
 import io.kestra.plugin.runpod.models.GpuCloud;
 import io.kestra.plugin.runpod.models.GpuProduct;
 import io.kestra.plugin.runpod.models.GpuType;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -71,8 +71,7 @@ public class List extends AbstractRunPodTask implements RunnableTask<GpuCatalog>
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    @IntegerRange(min = 1)
-    private Property<Integer> count = Property.ofValue(1);
+    private Property<@Min(1) Integer> count = Property.ofValue(1);
 
     @Schema(title = "Cloud", description = """
         Cloud context for availability: SECURE or COMMUNITY. Defaults to SECURE.

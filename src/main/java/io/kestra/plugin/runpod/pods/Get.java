@@ -60,7 +60,9 @@ public class Get extends AbstractRunPodTask implements RunnableTask<Pod> {
 
     @Schema(
         title = "Pod ID",
-        description = "ID of the RunPod Pod to retrieve."
+        description = """
+            ID of the RunPod Pod to retrieve.
+            """
     )
     @NotNull
     @PluginProperty(group = "main")

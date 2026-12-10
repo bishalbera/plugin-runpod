@@ -12,9 +12,10 @@ import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.RunPodPagination;
 import io.kestra.plugin.runpod.models.Endpoint;
 import io.kestra.plugin.runpod.models.EndpointPage;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -66,8 +67,7 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
-    @IntegerRange(min = 1, max = 1000)
-    private Property<Integer> limit = Property.ofValue(100);
+    private Property<@Min(1) @Max(1000) Integer> limit = Property.ofValue(100);
 
     @Schema(title = "How to fetch the results", description = """
         FETCH returns all endpoints, FETCH_ONE returns the first endpoint, STORE writes endpoints to Kestra internal storage, and NONE returns only the count. Defaults to FETCH.

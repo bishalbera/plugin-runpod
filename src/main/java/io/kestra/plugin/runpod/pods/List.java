@@ -12,8 +12,9 @@ import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.RunPodPagination;
 import io.kestra.plugin.runpod.models.Pod;
 import io.kestra.plugin.runpod.models.PodPage;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -64,8 +65,7 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
         """)
     @Builder.Default
     @PluginProperty(group = "processing")
-    @IntegerRange(min = 1, max = 1000)
-    private Property<Integer> limit = Property.ofValue(100);
+    private Property<@Min(1) @Max(1000) Integer> limit = Property.ofValue(100);
 
     @Schema(title = "Include cluster Pods", description = """
         Whether to include Pods that belong to RunPod Clusters. Defaults to false.

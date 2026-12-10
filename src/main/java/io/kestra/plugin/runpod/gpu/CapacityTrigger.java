@@ -25,9 +25,9 @@ import io.kestra.plugin.runpod.RunPodHttp;
 import io.kestra.plugin.runpod.models.GpuType;
 import io.kestra.plugin.runpod.models.GpuCloud;
 import io.kestra.plugin.runpod.models.GpuProduct;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -120,8 +120,7 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    @IntegerRange(min = 1)
-    private Property<Integer> count = Property.ofValue(1);
+    private Property<@Min(1) Integer> count = Property.ofValue(1);
 
     @Schema(title = "Cloud", description = """
         Cloud context: SECURE or COMMUNITY. Defaults to SECURE.
@@ -242,7 +241,7 @@ public class CapacityTrigger extends AbstractTrigger implements PollingTriggerIn
     }
 
     private void writeState(RunContext runContext, TriggerContext context, String key, CapacityState state) throws Exception {
-        byte[] bytes = JacksonMapper.ofJson().writeValueAsBytes(state);
+        var bytes = JacksonMapper.ofJson().writeValueAsBytes(state);
         runContext.namespaceKv(context.getNamespace()).put(key,
             new KVValueAndMetadata(new KVMetadata("RunPod GPU capacity trigger state", (Duration) null), bytes));
     }

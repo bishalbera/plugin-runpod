@@ -16,9 +16,10 @@ import io.kestra.plugin.runpod.ResourceId;
 import io.kestra.plugin.runpod.RunPodWait;
 import io.kestra.plugin.runpod.models.Pod;
 import io.kestra.plugin.runpod.models.PodWaitStatus;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -104,8 +105,7 @@ public class Create extends AbstractRunPodTask implements RunnableTask<Pod> {
     @NotNull
     @Builder.Default
     @PluginProperty(group = "main")
-    @IntegerRange(min = 1, max = 1024)
-    private Property<Integer> gpuCount = Property.ofValue(1);
+    private Property<@Min(1) @Max(1024) Integer> gpuCount = Property.ofValue(1);
 
     @Schema(title = "Network volume ID", description = """
         Optional existing network volume to mount on the Pod. The volume must be in the Pod's data center.

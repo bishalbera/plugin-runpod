@@ -284,7 +284,7 @@ public class Run extends AbstractRunPodTask implements RunnableTask<ServerlessJo
         if (job.getOutput() == null) {
             return job;
         }
-        byte[] json = JacksonMapper.ofJson().writeValueAsBytes(job.getOutput());
+        var json = JacksonMapper.ofJson().writeValueAsBytes(job.getOutput());
         if (json.length <= INLINE_OUTPUT_LIMIT_BYTES) {
             return job;
         }

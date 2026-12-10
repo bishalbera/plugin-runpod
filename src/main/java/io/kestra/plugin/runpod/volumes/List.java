@@ -12,9 +12,10 @@ import io.kestra.plugin.runpod.AbstractRunPodTask;
 import io.kestra.plugin.runpod.RunPodPagination;
 import io.kestra.plugin.runpod.models.NetworkVolume;
 import io.kestra.plugin.runpod.models.NetworkVolumePage;
-import io.kestra.plugin.runpod.validation.IntegerRange;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
 
@@ -62,8 +63,7 @@ public class List extends AbstractRunPodTask implements RunnableTask<List.Output
     @NotNull
     @Builder.Default
     @PluginProperty(group = "processing")
-    @IntegerRange(min = 1, max = 1000)
-    private Property<Integer> limit = Property.ofValue(100);
+    private Property<@Min(1) @Max(1000) Integer> limit = Property.ofValue(100);
 
     @Schema(title = "How to fetch the results", description = """
         FETCH returns all volumes, FETCH_ONE returns the first volume, STORE writes volumes to Kestra internal storage, and NONE returns only the count. Defaults to FETCH.
